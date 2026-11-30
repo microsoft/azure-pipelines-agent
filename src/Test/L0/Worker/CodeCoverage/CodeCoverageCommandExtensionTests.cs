@@ -332,6 +332,137 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.CodeCoverage
                 }
             }
         }
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "PublishCodeCoverage")]
+        public void Publish_CoberturaFrameSummaryRejectedByValidator_LeavesReportUntouched()
+        {
+            using (var _hc = SetupMocks())
+            {
+                var reportDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("D"));
+                var summaryFile = Path.Combine(reportDirectory, "summary.xml");
+                var indexFile = Path.Combine(reportDirectory, "index.html");
+                var frameSummary = Path.Combine(reportDirectory, "frame-summary.html");
+                try
+                {
+                    Directory.CreateDirectory(reportDirectory);
+                    File.WriteAllText(summaryFile, "test");
+                    File.WriteAllText(indexFile, "original index");
+                    File.WriteAllText(frameSummary, "frame summary");
+
+                    var validated = new List<string>();
+                    _ec.Setup(x => x.CreateContainmentValidator()).Returns(path =>
+                    {
+                        validated.Add(path);
+                        throw new InvalidOperationException("outside work");
+                    });
+
+                    var publishCCCommand = new CodeCoverageCommandExtension();
+                    publishCCCommand.Initialize(_hc);
+                    var command = new Command("codecoverage", "publish");
+                    command.Properties.Add("codecoveragetool", "cobertura");
+                    command.Properties.Add("summaryfile", summaryFile);
+                    command.Properties.Add("reportdirectory", reportDirectory);
+                    publishCCCommand.ProcessCommand(_ec.Object, command);
+
+                    Assert.Equal(new[] { frameSummary }, validated);
+                    Assert.Equal("original index", File.ReadAllText(indexFile));
+                    Assert.False(File.Exists(Path.Combine(reportDirectory, "indexnew.html")));
+                    Assert.Equal(1, _warnings.Count);
+                }
+                finally
+                {
+                    Directory.Delete(reportDirectory, true);
+                }
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "PublishCodeCoverage")]
+        public void Publish_IndexHtmRejectedByValidator_DoesNotCopyToIndexHtml()
+        {
+            using (var _hc = SetupMocks())
+            {
+                var reportDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("D"));
+                var summaryFile = Path.Combine(reportDirectory, "summary.xml");
+                var indexHtm = Path.Combine(reportDirectory, "index.htm");
+                try
+                {
+                    Directory.CreateDirectory(reportDirectory);
+                    File.WriteAllText(summaryFile, "test");
+                    File.WriteAllText(indexHtm, "htm index");
+
+                    var validated = new List<string>();
+                    _ec.Setup(x => x.CreateContainmentValidator()).Returns(path =>
+                    {
+                        validated.Add(path);
+                        throw new InvalidOperationException("outside work");
+                    });
+
+                    var publishCCCommand = new CodeCoverageCommandExtension();
+                    publishCCCommand.Initialize(_hc);
+                    var command = new Command("codecoverage", "publish");
+                    command.Properties.Add("codecoveragetool", "mockCCTool");
+                    command.Properties.Add("summaryfile", summaryFile);
+                    command.Properties.Add("reportdirectory", reportDirectory);
+                    publishCCCommand.ProcessCommand(_ec.Object, command);
+
+                    Assert.Equal(new[] { indexHtm }, validated);
+                    Assert.False(File.Exists(Path.Combine(reportDirectory, "index.html")));
+                    Assert.Equal(1, _warnings.Count);
+                }
+                finally
+                {
+                    Directory.Delete(reportDirectory, true);
+                }
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "PublishCodeCoverage")]
+        public void Publish_ValidatorAcceptsSources_CopiesIndexHtmAndPassesSameValidatorToPublisher()
+        {
+            using (var _hc = SetupMocks())
+            {
+                var reportDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("D"));
+                var summaryFile = Path.Combine(reportDirectory, "summary.xml");
+                var indexHtm = Path.Combine(reportDirectory, "index.htm");
+                try
+                {
+                    Directory.CreateDirectory(reportDirectory);
+                    File.WriteAllText(summaryFile, "test");
+                    File.WriteAllText(indexHtm, "htm index");
+
+                    var validated = new List<string>();
+                    Func<string, string> validator = path =>
+                    {
+                        validated.Add(path);
+                        return path;
+                    };
+                    _ec.Setup(x => x.CreateContainmentValidator()).Returns(validator);
+
+                    var publishCCCommand = new CodeCoverageCommandExtension();
+                    publishCCCommand.Initialize(_hc);
+                    var command = new Command("codecoverage", "publish");
+                    command.Properties.Add("codecoveragetool", "mockCCTool");
+                    command.Properties.Add("summaryfile", summaryFile);
+                    command.Properties.Add("reportdirectory", reportDirectory);
+                    publishCCCommand.ProcessCommand(_ec.Object, command);
+
+                    Assert.Equal(new[] { indexHtm }, validated);
+                    Assert.Equal("htm index", File.ReadAllText(Path.Combine(reportDirectory, "index.html")));
+                    Assert.Equal(0, _warnings.Count);
+                    _ec.Verify(x => x.CreateContainmentValidator(), Times.Once);
+                    _mockCodeCoveragePublisher.Verify(x => x.PublishCodeCoverageFilesAsync(It.IsAny<IAsyncCommandContext>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<List<Tuple<string, string>>>(), It.IsAny<bool>(), It.Is<Func<string, string>>(v => ReferenceEquals(v, validator)), It.IsAny<CancellationToken>()));
+                }
+                finally
+                {
+                    Directory.Delete(reportDirectory, true);
+                }
+            }
+        }
         #endregion
 
         private TestHostContext SetupMocks([CallerMemberName] string name = "")
@@ -340,7 +471,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.CodeCoverage
             _hc.SetSingleton(new TaskRestrictionsChecker() as ITaskRestrictionsChecker);
             _codeCoverageStatistics = new List<CodeCoverageStatistics> { new CodeCoverageStatistics { Label = "label", Covered = 10, Total = 10, Position = 1 } };
             _mocksummaryReader = new Mock<ICodeCoverageSummaryReader>();
-            if (String.Equals(name, "Publish_CoberturaNewIndexFile"))
+            if (name.StartsWith("Publish_Cobertura", StringComparison.Ordinal))
             {
                 _mocksummaryReader.Setup(x => x.Name).Returns("cobertura");
             }
