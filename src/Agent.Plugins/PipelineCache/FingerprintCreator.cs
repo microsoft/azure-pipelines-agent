@@ -7,6 +7,7 @@ using Microsoft.VisualStudio.Services.PipelineCache.WebApi;
 using Minimatch;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -138,7 +139,8 @@ namespace Agent.Plugins.PipelineCache
         {
             String = 0,
             FilePath = 1,
-            FilePattern = 2
+            FilePattern = 2,
+            Number = 3
         }
 
         // Given a globby path, figure out where to start enumerating.
@@ -198,6 +200,15 @@ namespace Agent.Plugins.PipelineCache
             }
         }
 
+        /// <summary>
+        /// Resolves key segments, hashing file matches and canonicalizing unquoted Int64 values
+        /// so their ordinal string order matches their numeric order.
+        /// </summary>
+        /// <remarks>
+        /// Numeric values are shifted into the unsigned range and padded to 20 decimal digits.
+        /// Use -$(Build.Id) as a segment to order newer builds first in prefix lookups.
+        /// This changes fingerprints for existing numeric segments; double-quote a segment to keep it literal.
+        /// </remarks>
         public static Fingerprint EvaluateKeyToFingerprint(
             AgentTaskPluginExecutionContext context,
             string filePathRoot,
@@ -234,6 +245,10 @@ namespace Agent.Plugins.PipelineCache
                 {
                     context.OutputExternal($" - {formattedSegment} [string]");
                 }
+                else if (type == KeySegmentType.Number)
+                {
+                    context.OutputExternal($" - {formattedSegment} [number] --> {details}");
+                }
                 else
                 {
                     var matches = (details as MatchedFile[]) ?? new MatchedFile[0];
@@ -262,8 +277,19 @@ namespace Agent.Plugins.PipelineCache
             {
                 if (!IsPathyKeySegment(keySegment))
                 {
-                    LogKeySegment(keySegment, KeySegmentType.String, null);
-                    resolvedSegments.Add(keySegment);
+                    if (long.TryParse(keySegment, NumberStyles.Integer, CultureInfo.InvariantCulture, out long number))
+                    {
+                        // Decimal arithmetic avoids overflow when shifting the full Int64 range to nonnegative values.
+                        decimal sortableNumber = (decimal)number - long.MinValue;
+                        string canonicalSegment = sortableNumber.ToString(CultureInfo.InvariantCulture).PadLeft(20, '0');
+                        LogKeySegment(keySegment, KeySegmentType.Number, canonicalSegment);
+                        resolvedSegments.Add(canonicalSegment);
+                    }
+                    else
+                    {
+                        LogKeySegment(keySegment, KeySegmentType.String, null);
+                        resolvedSegments.Add(keySegment);
+                    }
                 }
                 else
                 {
