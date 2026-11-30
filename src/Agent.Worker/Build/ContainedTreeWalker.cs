@@ -23,6 +23,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Build
             {
                 RecurseSubdirectories = true,
                 AttributesToSkip = 0,
+                IgnoreInaccessible = false,
             };
 
             var enumerable = new FileSystemEnumerable<string>(root, (ref FileSystemEntry entry) => entry.ToFullPath(), options)
