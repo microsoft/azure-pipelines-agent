@@ -194,7 +194,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.PipelineCache
             using (var hostContext = new TestHostContext(this))
             {
                 var context = new AgentTaskPluginExecutionContext(hostContext.GetTrace());
-                string[] segments = numbers.Select(n => n.ToString(CultureInfo.InvariantCulture)).ToArray();
+                string[] segments = numbers.Select(n => n.ToString("+0;-0", CultureInfo.InvariantCulture)).ToArray();
                 Fingerprint f = FingerprintCreator.EvaluateKeyToFingerprint(context, directory, segments);
 
                 Assert.Equal(
@@ -209,12 +209,20 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.PipelineCache
         [InlineData("-9223372036854775808", "00000000000000000000")]
         [InlineData("-100", "09223372036854775708")]
         [InlineData("-1", "09223372036854775807")]
-        [InlineData("0", "09223372036854775808")]
         [InlineData("-0", "09223372036854775808")]
+        [InlineData("+0", "09223372036854775808")]
         [InlineData("+0001", "09223372036854775809")]
-        [InlineData(" 1 ", "09223372036854775809")]
-        [InlineData("9223372036854775807", "18446744073709551615")]
-        [InlineData("9223372036854775808", "9223372036854775808")]
+        [InlineData("+9223372036854775807", "18446744073709551615")]
+        [InlineData("0", "0")]
+        [InlineData("123", "123")]
+        [InlineData("09223372036854775808", "09223372036854775808")]
+        [InlineData("4294967295", "4294967295")]
+        [InlineData("9223372036854775807", "9223372036854775807")]
+        [InlineData(" -1", " -1")]
+        [InlineData("-1 ", "-1 ")]
+        [InlineData("+-1", "+-1")]
+        [InlineData("-", "-")]
+        [InlineData("+9223372036854775808", "+9223372036854775808")]
         [InlineData("-9223372036854775809", "-9223372036854775809")]
         [InlineData("\"123\"", "\"123\"")]
         [InlineData("\"-123\"", "\"-123\"")]

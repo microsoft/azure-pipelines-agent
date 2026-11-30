@@ -180,6 +180,21 @@ namespace Agent.Plugins.PipelineCache
             }
         }
 
+        internal static bool TryCanonicalizeSignedNumber(string keySegment, out string canonicalSegment)
+        {
+            canonicalSegment = null;
+            if ((keySegment.First() != '+' && keySegment.First() != '-') ||
+                !long.TryParse(keySegment, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long number))
+            {
+                return false;
+            }
+
+            // Decimal arithmetic avoids overflow when shifting the full Int64 range to nonnegative values.
+            decimal sortableNumber = (decimal)number - long.MinValue;
+            canonicalSegment = sortableNumber.ToString(CultureInfo.InvariantCulture).PadLeft(20, '0');
+            return true;
+        }
+
         internal static void CheckKeySegment(string keySegment)
         {
             if (keySegment.Equals("*", StringComparison.Ordinal))
@@ -201,13 +216,13 @@ namespace Agent.Plugins.PipelineCache
         }
 
         /// <summary>
-        /// Resolves key segments, hashing file matches and canonicalizing unquoted Int64 values
-        /// so their ordinal string order matches their numeric order.
+        /// Resolves key segments, hashing file matches and canonicalizing explicitly signed Int64 values
+        /// (for example, -123 or +123) so their ordinal string order matches their numeric order.
         /// </summary>
         /// <remarks>
-        /// Numeric values are shifted into the unsigned range and padded to 20 decimal digits.
+        /// Unsigned segments such as $(Build.Id) are left unchanged.
+        /// Signed values are shifted into the unsigned range and padded to 20 decimal digits.
         /// Use -$(Build.Id) as a segment to order newer builds first in prefix lookups.
-        /// This changes fingerprints for existing numeric segments; double-quote a segment to keep it literal.
         /// </remarks>
         public static Fingerprint EvaluateKeyToFingerprint(
             AgentTaskPluginExecutionContext context,
@@ -277,11 +292,8 @@ namespace Agent.Plugins.PipelineCache
             {
                 if (!IsPathyKeySegment(keySegment))
                 {
-                    if (long.TryParse(keySegment, NumberStyles.Integer, CultureInfo.InvariantCulture, out long number))
+                    if (TryCanonicalizeSignedNumber(keySegment, out string canonicalSegment))
                     {
-                        // Decimal arithmetic avoids overflow when shifting the full Int64 range to nonnegative values.
-                        decimal sortableNumber = (decimal)number - long.MinValue;
-                        string canonicalSegment = sortableNumber.ToString(CultureInfo.InvariantCulture).PadLeft(20, '0');
                         LogKeySegment(keySegment, KeySegmentType.Number, canonicalSegment);
                         resolvedSegments.Add(canonicalSegment);
                     }
