@@ -222,6 +222,40 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.PipelineCache
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Plugin")]
+        public void Fingerprint_DoesNotListFilesBehindLinkOutOfContainerMounts()
+        {
+            string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                string mount = Directory.CreateDirectory(Path.Combine(root, "mount")).FullName;
+                string outside = Directory.CreateDirectory(Path.Combine(root, "outside")).FullName;
+                File.WriteAllText(Path.Combine(mount, "inside.lock"), "content");
+                File.WriteAllText(Path.Combine(outside, "hostonly.lock"), "content");
+                Util.PluginFileAccessGuardL0.CreateDirectoryLink(Path.Combine(mount, "peek"), outside);
+
+                using (var hostContext = new TestHostContext(this))
+                {
+                    var context = new AgentTaskPluginExecutionContext(hostContext.GetTrace());
+                    context.Variables["DistributedTask.Agent.EnforceContainerBoundary"] = new VariableValue("true");
+                    context.Container = new ContainerInfo(new Pipelines.ContainerResource() { Alias = "container", Image = "foo" }, isJobContainer: false);
+                    context.Container.MountVolumes.Add(new MountVolume(mount, "/mount"));
+
+                    // The search stops at the link, before the names behind it are listed.
+                    InvalidOperationException ex = Assert.Throws<InvalidOperationException>(() =>
+                        FingerprintCreator.EvaluateKeyToFingerprint(context, mount, new[] { $"{mount}/**/*.lock" }));
+                    Assert.Contains("peek", ex.Message);
+                    Assert.DoesNotContain("hostonly", ex.Message);
+                }
+            }
+            finally
+            {
+                IOUtil.DeleteDirectory(root, CancellationToken.None);
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
         public void ParseMultilineKeyAsOld()
         {
             (bool isOldFormat, string[] keySegments, IEnumerable<string[]> restoreKeys) = PipelineCacheTaskPluginBase.ParseIntoSegments(

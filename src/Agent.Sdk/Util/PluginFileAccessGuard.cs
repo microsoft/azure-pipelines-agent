@@ -30,6 +30,16 @@ namespace Microsoft.VisualStudio.Services.Agent.Util
             ReturnSpecialDirectories = false
         };
 
+        // Same as DirectoryInfo.EnumerateFiles with SearchOption.AllDirectories.
+        private static readonly EnumerationOptions s_recurseOptions = new EnumerationOptions
+        {
+            AttributesToSkip = 0,
+            IgnoreInaccessible = false,
+            MatchType = MatchType.Win32,
+            RecurseSubdirectories = true,
+            ReturnSpecialDirectories = false
+        };
+
         public static string EnsureWithinMounts(ContainerInfo container, string path, bool write)
         {
             if (container == null || string.IsNullOrEmpty(path))
@@ -63,6 +73,103 @@ namespace Microsoft.VisualStudio.Services.Agent.Util
             if (Directory.Exists(resolvedRoot))
             {
                 DescendAndCheckChildren(roots, resolvedRoot, fullyResolved, write, new HashSet<string>(StringComparer.FromComparison(IOUtil.FilePathStringComparison)));
+            }
+        }
+
+        /// <summary>
+        /// Lists files like Directory.EnumerateFiles. With a container, the folder is checked
+        /// first, and each linked folder is checked before it's entered, so files outside the
+        /// mounts aren't listed.
+        /// </summary>
+        public static IEnumerable<string> EnumerateFilesWithinMounts(ContainerInfo container, string rootPath, string searchPattern, SearchOption searchOption)
+        {
+            return EnumerateWithinMounts(
+                container,
+                rootPath,
+                searchPattern,
+                searchOption,
+                () => Directory.EnumerateFiles(rootPath, searchPattern, searchOption),
+                rootPath,
+                (ref FileSystemEntry entry) => entry.ToSpecifiedFullPath());
+        }
+
+        /// <summary>
+        /// Same as EnumerateFilesWithinMounts, but returns FileInfo like DirectoryInfo.EnumerateFiles.
+        /// </summary>
+        public static IEnumerable<FileInfo> EnumerateFileInfosWithinMounts(ContainerInfo container, string rootPath, string searchPattern, SearchOption searchOption)
+        {
+            return EnumerateWithinMounts(
+                container,
+                rootPath,
+                searchPattern,
+                searchOption,
+                () => new DirectoryInfo(rootPath).EnumerateFiles(searchPattern, searchOption),
+                new DirectoryInfo(rootPath).FullName,
+                (ref FileSystemEntry entry) => (FileInfo)entry.ToFileSystemInfo());
+        }
+
+        private static IEnumerable<T> EnumerateWithinMounts<T>(
+            ContainerInfo container,
+            string rootPath,
+            string searchPattern,
+            SearchOption searchOption,
+            Func<IEnumerable<T>> enumerate,
+            string enumerationRoot,
+            FileSystemEnumerable<T>.FindTransform transform)
+        {
+            if (container == null)
+            {
+                return enumerate();
+            }
+
+            if (searchOption == SearchOption.AllDirectories && !string.Equals(searchPattern, "*", StringComparison.Ordinal))
+            {
+                throw new ArgumentException("Only '*' is supported when listing subfolders.", nameof(searchPattern));
+            }
+
+            MountRoot[] roots = GetMountRoots(container);
+            ResolveAndCheck(roots, rootPath, write: false, out _);
+            if (searchOption == SearchOption.TopDirectoryOnly)
+            {
+                return enumerate();
+            }
+
+            return new FileSystemEnumerable<T>(enumerationRoot, transform, s_recurseOptions)
+            {
+                ShouldIncludePredicate = (ref FileSystemEntry entry) => !entry.IsDirectory,
+                ShouldRecursePredicate = (ref FileSystemEntry entry) =>
+                {
+                    if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        ResolveAndCheck(roots, entry.ToFullPath(), write: false, out _);
+                    }
+
+                    return true;
+                }
+            };
+        }
+
+        /// <summary>
+        /// Fails if a read-only mount is inside the folder, so deleting what's in the folder
+        /// can't delete files in that mount.
+        /// </summary>
+        public static void EnsureNoReadOnlyMountWithin(ContainerInfo container, string path)
+        {
+            if (container == null || string.IsNullOrEmpty(path))
+            {
+                return;
+            }
+
+            MountRoot[] roots = GetMountRoots(container);
+            bool fullyResolved = true;
+            string resolved = ResolveAllLinks(Path.GetFullPath(path), 0, roots, ref fullyResolved);
+            foreach (MountRoot root in roots)
+            {
+                if (root.Mount.ReadOnly && IsUnderOrEqual(resolved, root.ResolvedPath))
+                {
+                    throw new InvalidOperationException(
+                        $"Path '{path}' resolves to '{resolved}', which contains '{root.ResolvedPath}', a read-only mount of the container.");
+                }
             }
         }
 

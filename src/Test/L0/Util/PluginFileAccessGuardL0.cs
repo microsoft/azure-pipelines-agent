@@ -6,6 +6,7 @@ using Microsoft.VisualStudio.Services.Agent.Util;
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -359,6 +360,27 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Util
             {
                 SetDenyRule(folder, FileSystemRights.ListDirectory, deny: false);
             }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Util")]
+        public void EnumerateFilesWithinMounts_ListsSameFilesAsDirectoryEnumerateFiles()
+        {
+            string root = Directory.CreateDirectory(Path.Combine(_mount, "staging")).FullName;
+            string realTarget = Directory.CreateDirectory(Path.Combine(_mount, "realtarget")).FullName;
+            Directory.CreateDirectory(Path.Combine(root, "sub"));
+            File.WriteAllText(Path.Combine(root, "a.txt"), "a");
+            File.WriteAllText(Path.Combine(root, "sub", "b.txt"), "b");
+            File.WriteAllText(Path.Combine(realTarget, "c.txt"), "c");
+            CreateDirectoryLink(Path.Combine(root, "inside"), realTarget);
+
+            string[] expected = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal).ToArray();
+            string[] actual = PluginFileAccessGuard.EnumerateFilesWithinMounts(_container, root, "*", SearchOption.AllDirectories)
+                .OrderBy(p => p, StringComparer.Ordinal).ToArray();
+
+            Assert.Equal(expected, actual);
+            Assert.Contains(Path.Combine(root, "inside", "c.txt"), actual);
         }
 
         private static void SetDenyRule(string directory, FileSystemRights rights, bool deny)

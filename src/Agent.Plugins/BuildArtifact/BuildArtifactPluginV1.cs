@@ -323,6 +323,11 @@ namespace Agent.Plugins.BuildArtifacts
             string fullPath = this.CreateDirectoryIfDoesntExist(context, targetPath);
             if (cleanDestinationFolderBool)
             {
+                if (AgentKnobs.EnforceContainerBoundary.GetValue(context).AsBoolean())
+                {
+                    PluginFileAccessGuard.EnsureNoReadOnlyMountWithin(context.Container, fullPath);
+                }
+
                 CleanDirectory(context, fullPath, token);
             }
 

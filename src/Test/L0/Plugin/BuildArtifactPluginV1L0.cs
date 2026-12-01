@@ -156,20 +156,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
 
                 using (var hostContext = new TestHostContext(this))
                 {
-                    var context = new AgentTaskPluginExecutionContext(hostContext.GetTrace());
-                    context.Variables["DistributedTask.Agent.EnforceContainerBoundary"] = new VariableValue("true");
-                    context.Variables["system.defaultworkingdirectory"] = new VariableValue(mount);
-                    context.Variables["Agent.TempDirectory"] = new VariableValue(mount);
-                    context.Variables["system.teamProjectId"] = new VariableValue(Guid.NewGuid().ToString());
-                    context.Variables["build.buildId"] = new VariableValue("1");
-                    context.Inputs["buildType"] = "current";
-                    context.Inputs["downloadType"] = "single";
-                    context.Inputs["artifactName"] = "drop";
-                    context.Inputs["downloadPath"] = downloadPath;
-                    context.Inputs["cleanDestinationFolder"] = "true";
-                    context.Inputs["tags"] = string.Empty;
-                    context.Container = new ContainerInfo(new Pipelines.ContainerResource() { Alias = "container", Image = "foo" }, isJobContainer: false);
-                    context.Container.MountVolumes.Add(new MountVolume(mount, "/mount"));
+                    AgentTaskPluginExecutionContext context = CreateCleanupContext(hostContext, mount, downloadPath);
 
                     await Assert.ThrowsAsync<InvalidOperationException>(() =>
                         new DownloadBuildArtifactTaskV1_0_0().RunAsync(context, CancellationToken.None));
@@ -181,6 +168,56 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
             {
                 IOUtil.DeleteDirectory(root, CancellationToken.None);
             }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public async Task CleanDestinationFolderDoesNotDeleteFromReadOnlyMountInside()
+        {
+            string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                string mount = Directory.CreateDirectory(Path.Combine(root, "mount")).FullName;
+                string readOnlyMount = Directory.CreateDirectory(Path.Combine(mount, "_tasks")).FullName;
+                string readOnlyFile = Path.Combine(readOnlyMount, "task.json");
+                File.WriteAllText(readOnlyFile, "content");
+
+                using (var hostContext = new TestHostContext(this))
+                {
+                    AgentTaskPluginExecutionContext context = CreateCleanupContext(hostContext, mount, mount);
+                    context.Container.MountVolumes.Add(new MountVolume(readOnlyMount, "/mount/_tasks", readOnly: true));
+
+                    InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                        new DownloadBuildArtifactTaskV1_0_0().RunAsync(context, CancellationToken.None));
+
+                    Assert.Contains("read-only mount", ex.Message);
+                    Assert.True(File.Exists(readOnlyFile));
+                }
+            }
+            finally
+            {
+                IOUtil.DeleteDirectory(root, CancellationToken.None);
+            }
+        }
+
+        private static AgentTaskPluginExecutionContext CreateCleanupContext(TestHostContext hostContext, string mount, string downloadPath)
+        {
+            var context = new AgentTaskPluginExecutionContext(hostContext.GetTrace());
+            context.Variables["DistributedTask.Agent.EnforceContainerBoundary"] = new VariableValue("true");
+            context.Variables["system.defaultworkingdirectory"] = new VariableValue(mount);
+            context.Variables["Agent.TempDirectory"] = new VariableValue(mount);
+            context.Variables["system.teamProjectId"] = new VariableValue(Guid.NewGuid().ToString());
+            context.Variables["build.buildId"] = new VariableValue("1");
+            context.Inputs["buildType"] = "current";
+            context.Inputs["downloadType"] = "single";
+            context.Inputs["artifactName"] = "drop";
+            context.Inputs["downloadPath"] = downloadPath;
+            context.Inputs["cleanDestinationFolder"] = "true";
+            context.Inputs["tags"] = string.Empty;
+            context.Container = new ContainerInfo(new Pipelines.ContainerResource() { Alias = "container", Image = "foo" }, isJobContainer: false);
+            context.Container.MountVolumes.Add(new MountVolume(mount, "/mount"));
+            return context;
         }
 
         private static Mock<IKnobValueContext> CreateKnobContext(bool isEnabled)
