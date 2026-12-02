@@ -232,10 +232,12 @@ namespace Agent.Plugins
             ArtifactDownloadParameters downloadParameters,
             List<BuildArtifact> artifacts)
         {
-            bool protectionEnabled = !AgentKnobs.DisableArtifactNameTraversalProtection.GetValue(context).AsBoolean();
-            downloadParameters.EnforcePathContainment = protectionEnabled;
+            // Default off: only active when EnableArtifactNameValidation is set, otherwise legacy behavior is preserved.
+            bool validationEnabled = downloadParameters.SkipInvalidArtifactNames
+                || AgentKnobs.EnableArtifactNameValidation.GetValue(context).AsBoolean();
+            downloadParameters.EnforcePathContainment = validationEnabled;
 
-            if (!protectionEnabled && !downloadParameters.SkipInvalidArtifactNames)
+            if (!validationEnabled)
             {
                 return artifacts;
             }

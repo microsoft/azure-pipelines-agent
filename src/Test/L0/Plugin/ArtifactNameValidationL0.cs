@@ -114,8 +114,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
 
             Assert.True(Directory.Exists(target));
             Assert.Empty(Directory.GetFileSystemEntries(target));
-            Assert.Equal(enabled ? 4 : 1, Errors().Count);
-            Assert.Equal(enabled ? 4 : 1, FailureCommands());
+            Assert.Equal(enabled ? 4 : 0, Errors().Count);
+            Assert.Equal(enabled ? 4 : 0, FailureCommands());
             Assert.Equal("", context.Variables["DownloadPipelineArtifactResourceTypes"].Value);
             Assert.Empty(Warnings());
             client.Verify(x => x.GetArtifactsAsync(It.IsAny<Guid>(), 1, null, It.IsAny<CancellationToken>()),
@@ -222,33 +222,20 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
             Assert.Empty(Errors());
         }
 
-        [Fact]
+        [Theory]
+        [InlineData("false", 0, false)]
+        [InlineData("true", 1, true)]
         [Trait("Level", "L0")]
         [Trait("Category", "Plugin")]
-        public async Task ArtifactNameFilteringAppliesWithoutKnobOrFlag()
+        public async Task ArtifactNameFilteringFollowsFlagForOtherCallers(string flag, int errors, bool enforced)
         {
-            var context = Context("false");
-            await new PipelineArtifactServer(null).DownloadAsyncV2(context,
-                new ArtifactDownloadParameters { ProjectId = Guid.NewGuid(), PipelineId = 1 },
-                DownloadOptions.MultiDownload, CancellationToken.None);
-            Assert.Empty(Warnings());
-            Assert.Single(Errors());
-            Assert.Equal("", context.Variables["DownloadPipelineArtifactResourceTypes"].Value);
-        }
-
-        [Fact]
-        [Trait("Level", "L0")]
-        [Trait("Category", "Plugin")]
-        public async Task KillSwitchFeatureFlagDisablesFiltering()
-        {
-            var context = Context("false");
-            context.Variables["DistributedTask.Agent.DisableArtifactNameTraversalProtection"] = "true";
+            var context = Context(flag);
             var parameters = new ArtifactDownloadParameters { ProjectId = Guid.NewGuid(), PipelineId = 1 };
-
             await new PipelineArtifactServer(null).DownloadAsyncV2(context, parameters, DownloadOptions.MultiDownload, CancellationToken.None);
-
-            Assert.Empty(Errors());
-            Assert.False(parameters.EnforcePathContainment);
+            Assert.Empty(Warnings());
+            Assert.Equal(errors, Errors().Count);
+            Assert.Equal(enforced, parameters.EnforcePathContainment);
+            Assert.Equal("", context.Variables["DownloadPipelineArtifactResourceTypes"].Value);
         }
 
         [Fact]
@@ -310,8 +297,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
 
             Assert.True(Directory.Exists(target));
             Assert.Empty(Directory.GetFileSystemEntries(target));
-            Assert.Equal(enabled ? 4 : 1, Errors().Count);
-            Assert.Equal(enabled ? 4 : 1, FailureCommands());
+            Assert.Equal(enabled ? 4 : 0, Errors().Count);
+            Assert.Equal(enabled ? 4 : 0, FailureCommands());
             Assert.Equal("", context.Variables["DownloadPipelineArtifactResourceTypes"].Value);
             Assert.Empty(Warnings());
             client.Verify(x => x.GetArtifactsAsync(It.IsAny<Guid>(), 1, null, It.IsAny<CancellationToken>()),
