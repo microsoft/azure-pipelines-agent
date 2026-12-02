@@ -182,6 +182,8 @@ namespace Agent.Plugins
                         throw new InvalidOperationException($"Invalid {nameof(downloadParameters.ProjectRetrievalOptions)}!");
                     }
 
+                    artifacts = FilterInvalidArtifactNames(context, downloadParameters, artifacts);
+
                     IEnumerable<BuildArtifact> pipelineArtifacts = artifacts.Where(a => string.Equals(a.Resource.Type, PipelineArtifactConstants.PipelineArtifact, StringComparison.OrdinalIgnoreCase));
                     if (!pipelineArtifacts.Any())
                     {
@@ -225,6 +227,31 @@ namespace Agent.Plugins
             context.SetVariable("DownloadPipelineArtifactResourceTypes", PipelineArtifactConstants.PipelineArtifact);
         }
 
+        private static List<BuildArtifact> FilterInvalidArtifactNames(
+            AgentTaskPluginExecutionContext context,
+            ArtifactDownloadParameters downloadParameters,
+            List<BuildArtifact> artifacts)
+        {
+            bool protectionEnabled = !AgentKnobs.DisableArtifactNameTraversalProtection.GetValue(context).AsBoolean();
+            downloadParameters.EnforcePathContainment = protectionEnabled;
+
+            if (!protectionEnabled && !downloadParameters.SkipInvalidArtifactNames)
+            {
+                return artifacts;
+            }
+
+            return artifacts.Where(artifact =>
+            {
+                if (PipelineArtifactPathHelper.IsValidArtifactName(artifact.Name, useStrictValidation: true))
+                {
+                    return true;
+                }
+
+                context.Error(StringUtil.Loc("ArtifactNameIsNotValidWithStrictValidation", artifact.Name));
+                return false;
+            }).ToList();
+        }
+
         // Download for version 2. This decision was made because version 1 is sealed and we didn't want to break any existing customers.
         internal async Task DownloadAsyncV2(
             AgentTaskPluginExecutionContext context,
@@ -260,19 +287,7 @@ namespace Agent.Plugins
                     throw new InvalidOperationException($"Invalid {nameof(downloadParameters.ProjectRetrievalOptions)}!");
                 }
 
-                if (downloadParameters.SkipInvalidArtifactNames)
-                {
-                    artifacts = artifacts.Where(artifact =>
-                    {
-                        if (PipelineArtifactPathHelper.IsValidArtifactName(artifact.Name, useStrictValidation: true))
-                        {
-                            return true;
-                        }
-
-                        context.Error(StringUtil.Loc("ArtifactNameIsNotValidWithStrictValidation", artifact.Name));
-                        return false;
-                    }).ToList();
-                }
+                artifacts = FilterInvalidArtifactNames(context, downloadParameters, artifacts);
 
                 IEnumerable<BuildArtifact> buildArtifacts = artifacts.Where(a => string.Equals(a.Resource.Type, PipelineArtifactConstants.Container, StringComparison.OrdinalIgnoreCase));
                 IEnumerable<BuildArtifact> pipelineArtifacts = artifacts.Where(a => string.Equals(a.Resource.Type, PipelineArtifactConstants.PipelineArtifact, StringComparison.OrdinalIgnoreCase));

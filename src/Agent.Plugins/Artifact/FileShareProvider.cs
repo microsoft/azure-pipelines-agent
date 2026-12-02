@@ -10,6 +10,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Threading.Tasks.Dataflow;
+using Agent.Plugins.PipelineArtifact;
 using Agent.Plugins.PipelineArtifact.Telemetry;
 using Agent.Sdk;
 using Agent.Sdk.Knob;
@@ -99,7 +100,10 @@ namespace Agent.Plugins
                 var downloadRootPath = Path.Combine(buildArtifact.Resource.Data, buildArtifact.Name);
                 var minimatchPatterns = downloadParameters.MinimatchFilters.Select(pattern => Path.Combine(buildArtifact.Resource.Data, pattern));
                 var customMinimatchOptions = downloadParameters.CustomMinimatchOptions;
-                var record = await this.DownloadFileShareArtifactAsync(downloadRootPath, Path.Combine(downloadParameters.TargetDirectory, buildArtifact.Name), defaultParallelCount, downloadParameters, cancellationToken, minimatchPatterns);
+                var targetPath = downloadParameters.EnforcePathContainment
+                    ? PipelineArtifactPathHelper.GetContainedPath(downloadParameters.TargetDirectory, buildArtifact.Name)
+                    : Path.Combine(downloadParameters.TargetDirectory, buildArtifact.Name);
+                var record = await this.DownloadFileShareArtifactAsync(downloadRootPath, targetPath, defaultParallelCount, downloadParameters, cancellationToken, minimatchPatterns);
                 totalContentSize += record.ContentSize;
                 totalFileCount += record.FileCount;
                 records.Add(record);

@@ -27,6 +27,7 @@ namespace Agent.Plugins
         public bool MinimatchFilterWithArtifactName { get; set; }
         public bool IncludeArtifactNameInPath { get; set; }
         public bool SkipInvalidArtifactNames { get; set; }
+        public bool EnforcePathContainment { get; set; }
 
         public int ParallelizationLimit { get; set; } = 8;
         public int RetryDownloadCount { get; set; } = 4;

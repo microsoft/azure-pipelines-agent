@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+using Agent.Plugins.PipelineArtifact;
 using Agent.Sdk;
 using Agent.Sdk.Knob;
 using Agent.Sdk.Util;
@@ -82,7 +83,9 @@ namespace Agent.Plugins
             foreach (var buildArtifact in buildArtifacts)
             {
                 var dirPath = downloadParameters.AppendArtifactNameToTargetPath
-                    ? Path.Combine(downloadParameters.TargetDirectory, buildArtifact.Name)
+                    ? (downloadParameters.EnforcePathContainment
+                        ? PipelineArtifactPathHelper.GetContainedPath(downloadParameters.TargetDirectory, buildArtifact.Name)
+                        : Path.Combine(downloadParameters.TargetDirectory, buildArtifact.Name))
                     : downloadParameters.TargetDirectory;
 
                 IEnumerable<FileContainerItem> items = await GetArtifactItems(downloadParameters, buildArtifact);

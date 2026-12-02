@@ -548,6 +548,13 @@ namespace Agent.Sdk.Knob
             new PipelineFeatureSource("EnableArtifactNameValidation"),
             new BuiltInDefaultKnobSource("false"));
 
+        public static readonly Knob DisableArtifactNameTraversalProtection = new Knob(
+            nameof(DisableArtifactNameTraversalProtection),
+            "Disable the always-on strict artifact name filtering and target directory containment check applied to multi-artifact downloads.",
+            new PipelineFeatureSource("DisableArtifactNameTraversalProtection"),
+            new EnvironmentKnobSource("AZP_AGENT_DISABLE_ARTIFACT_NAME_TRAVERSAL_PROTECTION"),
+            new BuiltInDefaultKnobSource("false"));
+
         public static readonly Knob EnableIncompatibleBuildArtifactsPathResolution = new Knob(
             nameof(EnableIncompatibleBuildArtifactsPathResolution),
             "Return DownloadBuildArtifactsV1 target path resolution behavior back to how it was originally implemented. This breaks back compatibility with DownloadBuildArtifactsV0.",
