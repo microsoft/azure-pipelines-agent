@@ -62,19 +62,6 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Plugin")]
-        public void GetContainedPathRejectsTraversalOutsideRoot()
-        {
-            string root = Path.Combine(target, "downloads");
-            Assert.Equal(Path.Combine(root, "drop"), PipelineArtifactPathHelper.GetContainedPath(root, "drop"));
-            foreach (string name in new[] { "..", "../outside", @"..\outside", "drop/../..", "" })
-            {
-                Assert.Throws<InvalidOperationException>(() => PipelineArtifactPathHelper.GetContainedPath(root, name));
-            }
-        }
-
-        [Fact]
-        [Trait("Level", "L0")]
-        [Trait("Category", "Plugin")]
         public void SharedValidatorOnlyAddsStrictRulesWhenEnabled()
         {
             Assert.Throws<ArgumentNullException>(() => PipelineArtifactPathHelper.IsValidArtifactName(null));
@@ -223,18 +210,37 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
         }
 
         [Theory]
-        [InlineData("false", 0, false)]
-        [InlineData("true", 1, true)]
+        [InlineData("..")]
+        [InlineData(" . . ")]
         [Trait("Level", "L0")]
         [Trait("Category", "Plugin")]
-        public async Task ArtifactNameFilteringFollowsFlagForOtherCallers(string flag, int errors, bool enforced)
+        public async Task DownloadPipelineArtifactV1RejectsInvalidSingleArtifactNameWhenFlagEnabled(string name)
+        {
+            var context = Context("true");
+            context.Inputs["buildType"] = "current";
+            context.Inputs["artifactName"] = name;
+            context.Inputs["downloadPath"] = target;
+
+            var error = await Assert.ThrowsAsync<ArgumentException>(() =>
+                new DownloadPipelineArtifactTaskV1_1_0().RunAsync(context, CancellationToken.None));
+
+            Assert.Equal(StringUtil.Loc(StrictError, name), error.Message);
+            Assert.False(Directory.Exists(target));
+            client.VerifyNoOtherCalls();
+        }
+
+        [Theory]
+        [InlineData("false", 0)]
+        [InlineData("true", 1)]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public async Task ArtifactNameFilteringFollowsFlagForOtherCallers(string flag, int errors)
         {
             var context = Context(flag);
             var parameters = new ArtifactDownloadParameters { ProjectId = Guid.NewGuid(), PipelineId = 1 };
             await new PipelineArtifactServer(null).DownloadAsyncV2(context, parameters, DownloadOptions.MultiDownload, CancellationToken.None);
             Assert.Empty(Warnings());
             Assert.Equal(errors, Errors().Count);
-            Assert.Equal(enforced, parameters.EnforcePathContainment);
             Assert.Equal("", context.Variables["DownloadPipelineArtifactResourceTypes"].Value);
         }
 

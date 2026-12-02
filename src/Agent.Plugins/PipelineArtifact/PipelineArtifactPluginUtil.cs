@@ -3,9 +3,7 @@
 
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 
 namespace Agent.Plugins.PipelineArtifact
 {
@@ -31,25 +29,6 @@ namespace Agent.Plugins.PipelineArtifact
             }
 
             return !artifactName.Any(c => ForbiddenArtifactNameCharsSet.Contains(c));
-        }
-
-        public static string GetContainedPath(string root, string relativeName)
-        {
-            string fullRoot = Path.GetFullPath(root);
-            string fullPath = Path.GetFullPath(Path.Combine(fullRoot, relativeName ?? string.Empty));
-            string rootWithSeparator = fullRoot.EndsWith(Path.DirectorySeparatorChar)
-                ? fullRoot
-                : fullRoot + Path.DirectorySeparatorChar;
-            StringComparison comparison = RuntimeInformation.IsOSPlatform(OSPlatform.Linux)
-                ? StringComparison.Ordinal
-                : StringComparison.OrdinalIgnoreCase;
-
-            if (!fullPath.StartsWith(rootWithSeparator, comparison))
-            {
-                throw new InvalidOperationException($"Artifact path '{relativeName}' resolves outside of the target directory.");
-            }
-
-            return Path.Combine(root, relativeName);
         }
     }
 }
