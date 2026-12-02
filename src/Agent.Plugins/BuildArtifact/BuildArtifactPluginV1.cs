@@ -110,6 +110,8 @@ namespace Agent.Plugins.BuildArtifacts
 
             targetPath = Path.IsPathFullyQualified(targetPath) ? targetPath : Path.GetFullPath(Path.Combine(defaultWorkingDirectory, targetPath));
 
+            PluginFileAccessGuard.PublishAudit(context, "DownloadBuildArtifacts@1", "Download", targetPath, write: true);
+
             var downloadOption = downloadType == "single" ? DownloadOptions.SingleDownload : DownloadOptions.MultiDownload;
 
             // Only a single download uses the artifactName input; downloading all artifacts uses the names returned by the service.

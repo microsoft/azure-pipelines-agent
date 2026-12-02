@@ -223,7 +223,13 @@ namespace Agent.Plugins
 
             var artifactName = new DirectoryInfo(sourcePath).Name;
 
-            bool checkSource = enforceContainerBoundary && context.Container != null && !IsRemoteShare(sourcePath);
+            bool localSourceInContainer = context.Container != null && !IsRemoteShare(sourcePath);
+            if (localSourceInContainer)
+            {
+                PluginFileAccessGuard.PublishAudit(context, "DownloadArtifact", "FileShareSource", sourcePath, write: false);
+            }
+
+            bool checkSource = enforceContainerBoundary && localSourceInContainer;
 
             List<FileInfo> files = (checkSource
                 ? PluginFileAccessGuard.EnumerateFileInfosWithinMounts(context.Container, sourcePath, "*", SearchOption.AllDirectories)

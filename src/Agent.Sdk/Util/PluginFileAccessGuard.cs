@@ -2,6 +2,8 @@
 // Licensed under the MIT License.
 
 using Agent.Sdk;
+using Agent.Sdk.Knob;
+using Microsoft.TeamFoundation.DistributedTask.WebApi;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -18,6 +20,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Util
     {
         private const int MaxLinkDepth = 64;
         private const FileAttributes Missing = (FileAttributes)(-1);
+        private const string AuditArea = "AzurePipelinesAgent";
+        private const string AuditFeature = "ContainerBoundaryAudit";
 
         private static readonly ConditionalWeakTable<ContainerInfo, MountRoots> s_mountRoots = new ConditionalWeakTable<ContainerInfo, MountRoots>();
 
@@ -171,6 +175,67 @@ namespace Microsoft.VisualStudio.Services.Agent.Util
                         $"Path '{path}' resolves to '{resolved}', which contains '{root.ResolvedPath}', a read-only mount of the container.");
                 }
             }
+        }
+
+        public static void PublishAudit(AgentTaskPluginExecutionContext context, string task, string operation, string path, bool write)
+        {
+            try
+            {
+                if (context?.Container == null || string.IsNullOrEmpty(path))
+                {
+                    return;
+                }
+
+                string fullPath = Path.GetFullPath(path);
+                var properties = new Dictionary<string, string>
+                {
+                    { "Task", task },
+                    { "Operation", operation },
+                    { "MountCheck", GetMountCheck(context.Container, fullPath, write) },
+                    { "FlagOn", AgentKnobs.EnforceContainerBoundary.GetValue(context).AsBoolean().ToString() },
+                    { "PlanId", GetVariable(context, "system.planid") },
+                    { "JobId", GetVariable(context, "system.jobid") }
+                };
+
+                context.PublishTelemetry(AuditArea, AuditFeature, properties);
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private static string GetMountCheck(ContainerInfo container, string fullPath, bool write)
+        {
+            MountVolume mostSpecific = null;
+            int mostSpecificLength = -1;
+            foreach (MountVolume mount in container.MountVolumes)
+            {
+                if (string.IsNullOrEmpty(mount.SourceVolumePath) || !Path.IsPathRooted(mount.SourceVolumePath))
+                {
+                    continue;
+                }
+
+                string source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(mount.SourceVolumePath));
+                if (IsUnderOrEqual(source, fullPath) && source.Length >= mostSpecificLength)
+                {
+                    mostSpecific = mount;
+                    mostSpecificLength = source.Length;
+                }
+            }
+
+            if (mostSpecific == null)
+            {
+                return "OutsideMounts";
+            }
+
+            return write && mostSpecific.ReadOnly ? "ReadOnlyMount" : "InsideMounts";
+        }
+
+        private static string GetVariable(AgentTaskPluginExecutionContext context, string name)
+        {
+            return context.Variables != null && context.Variables.TryGetValue(name, out VariableValue value)
+                ? value?.Value ?? string.Empty
+                : string.Empty;
         }
 
         /// <summary>

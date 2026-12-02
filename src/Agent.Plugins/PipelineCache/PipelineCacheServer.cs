@@ -312,6 +312,8 @@ namespace Agent.Plugins.PipelineCache
 
         internal async Task<string> GetUploadPathAsync(ContentFormat contentFormat, AgentTaskPluginExecutionContext context, string path, CancellationToken cancellationToken)
         {
+            PluginFileAccessGuard.PublishAudit(context, "Cache", "Save", path, write: false);
+
             string uploadPath = path;
             if (contentFormat == ContentFormat.SingleTar)
             {
@@ -334,6 +336,8 @@ namespace Agent.Plugins.PipelineCache
             ContentFormat contentFormat,
             CancellationToken cancellationToken)
         {
+            PluginFileAccessGuard.PublishAudit(context, "Cache", "Restore", targetDirectory, write: true);
+
             if (contentFormat == ContentFormat.SingleTar)
             {
                 string manifestPath = Path.Combine(Path.GetTempPath(), $"{nameof(DedupManifestArtifactClient)}.{Path.GetRandomFileName()}.manifest");

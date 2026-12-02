@@ -344,6 +344,8 @@ namespace Agent.Plugins.PipelineArtifact
                 throw new InvalidOperationException($"Build type '{buildType}' is not recognized.");
             }
 
+            PluginFileAccessGuard.PublishAudit(context, "DownloadPipelineArtifact@1", "Download", targetPath, write: true);
+
             string fullPath = this.CreateDirectoryIfDoesntExist(targetPath);
 
             DownloadOptions downloadOptions;

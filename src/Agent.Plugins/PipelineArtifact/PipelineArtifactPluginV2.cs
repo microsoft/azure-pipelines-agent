@@ -300,6 +300,8 @@ namespace Agent.Plugins.PipelineArtifact
                 throw new InvalidOperationException($"Build type '{sourceRun}' is not recognized.");
             }
 
+            PluginFileAccessGuard.PublishAudit(context, "DownloadPipelineArtifact@2", "Download", targetPath, write: true);
+
             string fullPath = this.CreateDirectoryIfDoesntExist(targetPath);
 
             DownloadOptions downloadOptions;

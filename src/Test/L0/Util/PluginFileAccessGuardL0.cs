@@ -3,7 +3,9 @@
 
 using Agent.Sdk;
 using Microsoft.VisualStudio.Services.Agent.Util;
+using Moq;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -381,6 +383,37 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Util
 
             Assert.Equal(expected, actual);
             Assert.Contains(Path.Combine(root, "inside", "c.txt"), actual);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Util")]
+        public void PublishAudit_SendsMountCheckWithoutPath()
+        {
+            var messages = new List<string>();
+            var trace = new Mock<ITraceWriter>();
+            trace
+                .Setup(writer => writer.Info(It.IsAny<string>(), It.IsAny<string>()))
+                .Callback((string message, string operation) => messages.Add(message));
+            var context = new AgentTaskPluginExecutionContext(trace.Object) { Container = _container };
+            string link = Path.Combine(_mount, "link");
+            CreateDirectoryLink(link, _outside);
+
+            PluginFileAccessGuard.PublishAudit(context, "Task", "Read", Path.Combine(_mount, "a"), write: false);
+            PluginFileAccessGuard.PublishAudit(context, "Task", "Read", Path.Combine(link, "a"), write: false);
+            PluginFileAccessGuard.PublishAudit(context, "Task", "Read", Path.Combine(_readOnlyMount, "a"), write: false);
+            PluginFileAccessGuard.PublishAudit(context, "Task", "Write", Path.Combine(_readOnlyMount, "a"), write: true);
+            PluginFileAccessGuard.PublishAudit(context, "Task", "Read", Path.Combine(_outside, "a"), write: false);
+            PluginFileAccessGuard.PublishAudit(new AgentTaskPluginExecutionContext(trace.Object), "Task", "Read", Path.Combine(_outside, "a"), write: false);
+
+            Assert.Equal(5, messages.Count);
+            Assert.All(messages, message => Assert.StartsWith("##vso[telemetry.publish area=AzurePipelinesAgent;feature=ContainerBoundaryAudit]", message));
+            Assert.All(messages, message => Assert.DoesNotContain(Path.GetFileName(_root), message));
+            Assert.Contains("\"MountCheck\":\"InsideMounts\"", messages[0]);
+            Assert.Contains("\"MountCheck\":\"InsideMounts\"", messages[1]);
+            Assert.Contains("\"MountCheck\":\"InsideMounts\"", messages[2]);
+            Assert.Contains("\"MountCheck\":\"ReadOnlyMount\"", messages[3]);
+            Assert.Contains("\"MountCheck\":\"OutsideMounts\"", messages[4]);
         }
 
         private static void SetDenyRule(string directory, FileSystemRights rights, bool deny)
