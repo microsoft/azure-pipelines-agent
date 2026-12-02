@@ -232,7 +232,6 @@ namespace Agent.Plugins
             ArtifactDownloadParameters downloadParameters,
             List<BuildArtifact> artifacts)
         {
-            // Default off: only active when EnableArtifactNameValidation is set, otherwise legacy behavior is preserved.
             bool validationEnabled = downloadParameters.SkipInvalidArtifactNames
                 || AgentKnobs.EnableArtifactNameValidation.GetValue(context).AsBoolean();
             downloadParameters.EnforcePathContainment = validationEnabled;
