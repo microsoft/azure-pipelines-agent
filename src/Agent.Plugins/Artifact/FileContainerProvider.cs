@@ -447,6 +447,8 @@ namespace Agent.Plugins
         {
             tracer.Info(StringUtil.Loc("TarSearchStart"));
 
+            bool enableTarSymlinkValidation = AgentKnobs.EnableTarSymlinkValidation.GetValue(context).AsBoolean();
+
             int tarsFoundCount = 0;
 
             foreach (var fileArtifactPath in fileArtifactPaths)
@@ -461,6 +463,26 @@ namespace Agent.Plugins
                     string extractedFilesDir = Path.Combine(extractedTarsTempPath, relativeFileArtifactDirPath);
 
                     ExtractTar(fileArtifactPath, extractedFilesDir);
+
+                    if (enableTarSymlinkValidation)
+                    {
+                        try
+                        {
+                            ValidateSymbolicLinks(extractedFilesDir, extractedFilesDir);
+                        }
+                        catch
+                        {
+                            try
+                            {
+                                IOUtil.DeleteDirectory(extractedFilesDir, cancellationToken);
+                                IOUtil.DeleteFile(fileArtifactPath);
+                            }
+                            catch
+                            {
+                            }
+                            throw;
+                        }
+                    }
 
                     try
                     {
@@ -518,6 +540,55 @@ namespace Agent.Plugins
             {
                 throw new Exception(StringUtil.Loc("TarExtractionError", tarArchivePath, extractionStderr));
             }
+        }
+
+        internal static void ValidateSymbolicLinks(string currentDir, string extractedRoot)
+        {
+            string realRoot = Path.GetFullPath(extractedRoot);
+            ValidateSymbolicLinksRecursive(currentDir, realRoot);
+        }
+
+        private static void ValidateSymbolicLinksRecursive(string currentDir, string realRoot)
+        {
+            foreach (FileSystemInfo entry in new DirectoryInfo(currentDir).EnumerateFileSystemInfos())
+            {
+                if (entry.LinkTarget != null)
+                {
+                    FileSystemInfo realTarget = null;
+                    try
+                    {
+                        realTarget = entry.ResolveLinkTarget(returnFinalTarget: true);
+                    }
+                    catch
+                    {
+                    }
+
+                    bool targetExists = realTarget != null
+                        && (Directory.Exists(realTarget.FullName) || File.Exists(realTarget.FullName));
+                    if (!targetExists)
+                    {
+                        throw new Exception(StringUtil.Loc("TarSymlinkUnresolvable", entry.FullName));
+                    }
+
+                    if (!IsInsideDirectory(realRoot, realTarget.FullName))
+                    {
+                        throw new Exception(StringUtil.Loc("TarSymlinkOutsideArtifactFolder", entry.FullName, realTarget.FullName));
+                    }
+                }
+                else if (entry is DirectoryInfo)
+                {
+                    ValidateSymbolicLinksRecursive(entry.FullName, realRoot);
+                }
+            }
+        }
+
+        private static bool IsInsideDirectory(string directory, string target)
+        {
+            string directoryWithSeparator = directory.EndsWith(Path.DirectorySeparatorChar)
+                ? directory
+                : directory + Path.DirectorySeparatorChar;
+            return string.Equals(target, directory, StringComparison.Ordinal)
+                || target.StartsWith(directoryWithSeparator, StringComparison.Ordinal);
         }
 
         // Recursively moves sourcePath directory to targetPath
