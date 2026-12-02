@@ -93,31 +93,6 @@ jobs:
   ${{ if ne(parameters.container, '') }}:
     container: ${{ parameters.container }}
 
-  ${{ if eq(parameters.disableSdl, true) }}:
-    parameters:
-      sdl:
-        codeql:
-          compiled:
-            enabled: false
-            justificationForDisabling: ${{ parameters.justificationForDisablingSdl}}
-        # Guardian / BinSkim ship as x64 binaries today and cannot run on
-        # Linux ARM64 hosts ("cannot execute binary file: Exec format error").
-        # When SDL is being disabled for a build (e.g. Alpine/Linux ARM64),
-        # also turn off these compiled scanners and the PostAnalysis gate so
-        # the pipeline does not fail with Guardian exit code 126.
-        ${{ if and(eq(parameters.arch, 'arm64'), ne(parameters.os, 'win'), ne(parameters.os, 'osx')) }}:
-          binskim:
-            enabled: false
-          policheck:
-            enabled: false
-          credscan:
-            enabled: false
-          psscriptanalyzer:
-            enabled: false
-          armory:
-            enabled: false
-          tsa:
-            enabled: false
   variables:
     PACKAGE_TYPE: ${{ parameters.packageType }}
     ${{ if eq(parameters.os, 'win') }}:
@@ -135,6 +110,29 @@ jobs:
     ${{ if ne(parameters.targetFramework, 'all') }}:
       targetFramework: ${{ parameters.targetFramework }}
   templateContext:
+    ${{ if eq(parameters.disableSdl, true) }}:
+      sdl:
+        codeql:
+          compiled:
+            enabled: false
+            justificationForDisabling: ${{ parameters.justificationForDisablingSdl }}
+        # Guardian / BinSkim ship as x64 binaries today and cannot run on
+        # Linux ARM64 hosts ("cannot execute binary file: Exec format error").
+        # Request disabling these scanners for affected ARM64 builds.
+        # 1ES can still inject BinSkim on Linux despite the job-level override.
+        ${{ if and(eq(parameters.arch, 'arm64'), ne(parameters.os, 'win'), ne(parameters.os, 'osx')) }}:
+          binskim:
+            enabled: false
+          policheck:
+            enabled: false
+          credscan:
+            enabled: false
+          psscriptanalyzer:
+            enabled: false
+          armory:
+            enabled: false
+          tsa:
+            enabled: false
     outputs:
     - ${{ if or(parameters.unitTests, parameters.functionalTests) }}:
       - output: buildArtifacts

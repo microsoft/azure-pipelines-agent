@@ -22,10 +22,13 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
             // This test should be updated accordingly, disabling it while issue is under investigation
             using (TestHostContext hc = new TestHostContext(this))
             {
+                hc.GetService<ITraceManager>().Switch.Level = SourceLevels.Verbose;
                 Tracing trace = hc.GetTrace();
 
                 string envName = Guid.NewGuid().ToString();
                 string envValue = Guid.NewGuid().ToString();
+                string unrelatedEnvName = Guid.NewGuid().ToString();
+                string unrelatedEnvValue = Guid.NewGuid().ToString();
 
                 Process sleep = null;
                 try
@@ -43,7 +46,13 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
                             ? "-Command \"Start-Sleep -s 15\""
                             : "15s";
                         var startInfo = new ProcessStartInfo(sleepCmd, sleepArgs);
+                        startInfo.Environment.Clear();
+                        if (TestUtil.IsWindows())
+                        {
+                            startInfo.Environment["SystemRoot"] = Environment.GetEnvironmentVariable("SystemRoot");
+                        }
                         startInfo.Environment[envName] = envValue;
+                        startInfo.Environment[unrelatedEnvName] = unrelatedEnvValue;
                         sleep = Process.Start(startInfo);
 
                         var timeout = Process.GetProcessById(sleep.Id);
@@ -63,6 +72,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
                                 {
                                     var value = timeout.GetEnvironmentVariable(hc, envName);
                                     Assert.True(string.Equals(value, envValue, StringComparison.OrdinalIgnoreCase), "Expected environment '" + envValue + "' did not match actual '" + value + "'");
+                                    trace.Info($"Read environment variable {envName}={value}");
                                     break;
                                 }
                                 catch (Exception)
@@ -76,6 +86,12 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
                                     await Task.Delay(2000);
                                 }
                             }
+
+                            Assert.Null(timeout.GetEnvironmentVariable(hc, Guid.NewGuid().ToString()));
+                            string traceContent = hc.GetTraceContent();
+                            Assert.Contains($"{envName}={envValue}", traceContent);
+                            Assert.DoesNotContain(unrelatedEnvName, traceContent);
+                            Assert.DoesNotContain(unrelatedEnvValue, traceContent);
                         }
                         catch (Exception ex)
                         {
