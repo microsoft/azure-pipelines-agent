@@ -962,6 +962,14 @@ namespace Agent.Sdk.Knob
             new EnvironmentKnobSource("AGENT_ENFORCE_CONTAINER_VSO_PATH_VALIDATION"),
             new BuiltInDefaultKnobSource("false"));
 
+        public static readonly Knob EnforceContainerDirectoryContentValidation = new Knob(
+            nameof(EnforceContainerDirectoryContentValidation),
+            "If true, directories uploaded or published by VSO commands from container steps (artifact.upload, codecoverage.publish) are checked for symbolic links and junctions that resolve outside the agent work directory.",
+            new PipelineFeatureSource("EnforceContainerDirectoryContentValidation"),
+            new RuntimeKnobSource("AGENT_ENFORCE_CONTAINER_DIRECTORY_CONTENT_VALIDATION"),
+            new EnvironmentKnobSource("AGENT_ENFORCE_CONTAINER_DIRECTORY_CONTENT_VALIDATION"),
+            new BuiltInDefaultKnobSource("false"));
+
         public static readonly Knob EnablePluginExternalOutputFiltering = new Knob(
             nameof(EnablePluginExternalOutputFiltering),
             "Filters VSO logging commands from external output emitted by agent plugin tasks.",

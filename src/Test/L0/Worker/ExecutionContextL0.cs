@@ -1067,6 +1067,21 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker
             }
         }
 
+        [Theory]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        [InlineData(true, false, false)]
+        [InlineData(false, true, true)]
+        public void CreateContainmentValidator_DependsOnlyOnDirectoryContentKnob(bool pathValidationKnob, bool directoryContentKnob, bool expectValidator)
+        {
+            using (TestHostContext hc = CreateTestContext())
+            using (var ec = new Agent.Worker.ExecutionContext())
+            {
+                InitializePathTranslationContext(hc, ec, pathValidationKnob, "container", null, enforceDirectoryContents: directoryContentKnob);
+                Assert.Equal(expectValidator, ec.CreateContainmentValidator() != null);
+            }
+        }
+
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
@@ -1215,7 +1230,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker
             Agent.Worker.ExecutionContext ec,
             bool enforce,
             string jobTarget,
-            string stepTarget)
+            string stepTarget,
+            bool? enforceDirectoryContents = null)
         {
             ec.Initialize(hc);
             var container = new Pipelines.ContainerResource { Alias = "container" };
@@ -1229,7 +1245,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker
             };
             var variables = new Dictionary<string, VariableValue>
             {
-                ["DistributedTask.Agent.EnforceContainerVsoPathValidation"] = enforce.ToString()
+                ["DistributedTask.Agent.EnforceContainerVsoPathValidation"] = enforce.ToString(),
+                ["DistributedTask.Agent.EnforceContainerDirectoryContentValidation"] = (enforceDirectoryContents ?? enforce).ToString()
             };
             var jobRequest = new Pipelines.AgentJobRequestMessage(
                 new TaskOrchestrationPlanReference(), new TimelineReference(), Guid.NewGuid(),
