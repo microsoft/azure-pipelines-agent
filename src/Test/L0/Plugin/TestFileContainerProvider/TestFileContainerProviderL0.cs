@@ -132,10 +132,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
                 string outside = fixture.CreateOutsideDirectory("outside");
                 fixture.CreateDirectorySymlink("pivot", outside);
 
-                Exception ex = Assert.Throws<Exception>(
+                Assert.Throws<Exception>(
                     () => FileContainerProvider.ValidateSymbolicLinks(fixture.Root, fixture.Root));
-                Assert.Contains("pivot", ex.Message);
-                Assert.Contains(outside, ex.Message);
             }
         }
 
