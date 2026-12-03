@@ -241,10 +241,10 @@ namespace Agent.Plugins.BuildArtifacts
                     if (!string.IsNullOrWhiteSpace(hostType) && !hostType.Equals("build", StringComparison.OrdinalIgnoreCase)) // RM env.
                     {
                         var releaseAlias = context.Variables.GetValueOrDefault("release.triggeringartifact.alias")?.Value;
-                        var definitionIdTriggered = context.Variables.GetValueOrDefault("release.artifacts." + releaseAlias ?? string.Empty + ".definitionId")?.Value;
+                        var definitionIdTriggered = context.Variables.GetValueOrDefault("release.artifacts." + (releaseAlias ?? string.Empty) + ".definitionId")?.Value;
                         if (!string.IsNullOrWhiteSpace(definitionIdTriggered) && definitionIdTriggered.Equals(definition, StringComparison.OrdinalIgnoreCase))
                         {
-                            triggeringPipeline = context.Variables.GetValueOrDefault("release.artifacts." + releaseAlias ?? string.Empty + ".buildId")?.Value;
+                            triggeringPipeline = context.Variables.GetValueOrDefault("release.artifacts." + (releaseAlias ?? string.Empty) + ".buildId")?.Value;
                         }
                         var triggeredProjectIdStr = context.Variables.GetValueOrDefault("release.artifacts." + releaseAlias + ".projectId")?.Value;
                         if (!string.IsNullOrWhiteSpace(triggeredProjectIdStr) && Guid.TryParse(triggeredProjectIdStr, out var triggeredProjectId))

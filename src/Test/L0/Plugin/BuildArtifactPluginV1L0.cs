@@ -1,9 +1,13 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+using System;
+using System.Threading;
+using System.Threading.Tasks;
 using Agent.Plugins.BuildArtifacts;
 using Agent.Sdk;
 using Agent.Sdk.Knob;
+using Microsoft.VisualStudio.Services.Agent.Util;
 using Minimatch;
 using Moq;
 using Xunit;
@@ -12,6 +16,44 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
 {
     public sealed class BuildArtifactPluginV1L0
     {
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public async Task RunAsync_ReleaseHost_PrefersTriggeringBuildOverConfiguredBuild()
+        {
+            var selectionCompleted = new InvalidOperationException("Stop after build selection.");
+            var trace = new Mock<ITraceWriter>();
+            // Stop at the selection output, before directory creation or service access.
+            trace.Setup(x => x.Info(
+                    It.Is<string>(message => message.StartsWith("##vso[task.setvariable variable=BuildNumber;", StringComparison.Ordinal)),
+                    It.IsAny<string>()))
+                .Throws(selectionCompleted);
+
+            var context = new AgentTaskPluginExecutionContext(trace.Object);
+            context.Inputs["buildType"] = "specific";
+            context.Inputs["project"] = "a18e37b2-50a6-4d86-b765-23bd4f742293";
+            context.Inputs["definition"] = "42";
+            context.Inputs["specificBuildWithTriggering"] = "true";
+            context.Inputs["buildVersionToDownload"] = "specific";
+            context.Inputs["buildId"] = "2002";
+            context.Inputs["downloadType"] = "single";
+            context.Inputs["artifactName"] = "drop";
+            context.Inputs["downloadPath"] = TestUtil.GetSrcPath();
+            context.Inputs["tags"] = "";
+            context.Variables["system.defaultworkingdirectory"] = TestUtil.GetSrcPath();
+            context.Variables["Agent.TempDirectory"] = TestUtil.GetSrcPath();
+            context.Variables["system.hostType"] = "Release";
+            context.Variables["release.triggeringartifact.alias"] = "_ci";
+            context.Variables["release.artifacts._ci.definitionId"] = "42";
+            context.Variables["release.artifacts._ci.buildId"] = "1001";
+
+            var exception = await Record.ExceptionAsync(() =>
+                new DownloadBuildArtifactTaskV1_0_0().RunAsync(context, CancellationToken.None));
+
+            Assert.Same(selectionCompleted, exception);
+            Assert.Equal("1001", context.Variables["BuildNumber"].Value);
+        }
+
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Plugin")]
