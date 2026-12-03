@@ -826,7 +826,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker
 
                     var validator = ec.CreateContainmentValidator();
                     var ex = Assert.Throws<InvalidOperationException>(() => validator(Path.Combine(dir, "rate.txt")));
-                    Assert.Contains("rate.txt", ex.Message);
+                    Assert.Contains("ContainerPathOutsideWorkDirectory", ex.Message);
                 }
                 finally
                 {

@@ -1019,10 +1019,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
             if (!underWork)
             {
                 Trace.Info($"ValidateContainerPath: BLOCKED — original='{originalPath}' canonical='{fullResolved}' is outside work='{fullWork}'");
-                throw new InvalidOperationException(
-                    $"Container jobs may only reference files within the work directory. " +
-                    $"The path '{originalPath}' resolves to '{fullResolved}', " +
-                    $"which is outside the allowed directory '{workDir}'.");
+                throw new InvalidOperationException(StringUtil.Loc("ContainerPathOutsideWorkDirectory", originalPath, fullResolved, workDir));
             }
 
             // A directory's contents are validated by the consumer during its own walk (see CreateContainmentValidator).
@@ -1052,10 +1049,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
                 if (!IsUnderDirectory(fullPath, fullWork))
                 {
                     Trace.Info($"ContainmentValidator: BLOCKED — path='{path}' canonical='{fullPath}' is outside work='{fullWork}'");
-                    throw new InvalidOperationException(
-                        $"Container jobs may only reference files within the work directory. " +
-                        $"The path '{path}' resolves to '{fullPath}', " +
-                        $"which is outside the allowed directory '{workDir}'.");
+                    throw new InvalidOperationException(StringUtil.Loc("ContainerPathOutsideWorkDirectory", path, fullPath, workDir));
                 }
 
                 return fullPath;
@@ -1151,7 +1145,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
                     // The target is stored as written, so symlinked ancestors inside it (e.g. /var on macOS) still need resolving.
                     if (depth >= MaxLinkResolutionDepth)
                     {
-                        throw new InvalidOperationException($"Too many nested symbolic links while resolving '{path}'.");
+                        throw new InvalidOperationException(StringUtil.Loc("TooManyNestedSymbolicLinks", path));
                     }
 
                     current = ResolveAllLinks(targetPath, depth + 1, verbose);
