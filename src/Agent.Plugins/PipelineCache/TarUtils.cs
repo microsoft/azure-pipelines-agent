@@ -10,7 +10,6 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Agent.Sdk;
-using Agent.Sdk.Knob;
 using BuildXL.Cache.ContentStore.Hashing;
 using Microsoft.VisualStudio.Services.Agent.Util;
 using Microsoft.VisualStudio.Services.BlobStore.WebApi;
@@ -38,11 +37,13 @@ namespace Agent.Plugins.PipelineCache
                 throw new DirectoryNotFoundException($"Please specify path to a directory, File path is not allowed. {inputPath} is a file.");
             }
 
-            if (AgentKnobs.EnforceContainerBoundary.GetValue(context).AsBoolean())
+            string originalInputPath = inputPath;
+            inputPath = PluginFileAccessGuard.Check(context, () =>
             {
-                inputPath = Path.GetFullPath(inputPath);
-                PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, inputPath, write: false);
-            }
+                string fullInputPath = Path.GetFullPath(originalInputPath);
+                PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, fullInputPath, write: false);
+                return fullInputPath;
+            }, originalInputPath);
 
             var archiveFileName = CreateArchiveFileName();
             var archiveFile = Path.Combine(Path.GetTempPath(), archiveFileName);
@@ -82,12 +83,14 @@ namespace Agent.Plugins.PipelineCache
         {
             ValidateTarManifest(manifest);
 
-            if (AgentKnobs.EnforceContainerBoundary.GetValue(context).AsBoolean())
+            // Check before creating the folder, since creating it follows links.
+            string originalTargetDirectory = targetDirectory;
+            targetDirectory = PluginFileAccessGuard.Check(context, () =>
             {
-                targetDirectory = Path.GetFullPath(targetDirectory);
-                // Check before creating the folder, since creating it follows links.
-                PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, targetDirectory, write: true);
-            }
+                string fullTargetDirectory = Path.GetFullPath(originalTargetDirectory);
+                PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, fullTargetDirectory, write: true);
+                return fullTargetDirectory;
+            }, originalTargetDirectory);
 
             Directory.CreateDirectory(targetDirectory);
 

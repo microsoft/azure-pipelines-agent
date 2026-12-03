@@ -3,12 +3,12 @@
 
 using Agent.Sdk;
 using Agent.Sdk.Knob;
-using Microsoft.TeamFoundation.DistributedTask.WebApi;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Enumeration;
 using System.Runtime.CompilerServices;
+using System.Threading;
 
 namespace Microsoft.VisualStudio.Services.Agent.Util
 {
@@ -20,8 +20,12 @@ namespace Microsoft.VisualStudio.Services.Agent.Util
     {
         private const int MaxLinkDepth = 64;
         private const FileAttributes Missing = (FileAttributes)(-1);
-        private const string AuditArea = "AzurePipelinesAgent";
-        private const string AuditFeature = "ContainerBoundaryAudit";
+        private const string ProblemKey = "ContainerBoundaryProblem";
+        private const string TelemetryArea = "AzurePipelinesAgent";
+        private const string TelemetryFeature = "ContainerBoundaryAudit";
+
+        private static readonly CheckState s_offState = new CheckState { Mode = CheckMode.Off };
+        private static readonly ConditionalWeakTable<AgentTaskPluginExecutionContext, CheckState> s_checkStates = new ConditionalWeakTable<AgentTaskPluginExecutionContext, CheckState>();
 
         private static readonly ConditionalWeakTable<ContainerInfo, MountRoots> s_mountRoots = new ConditionalWeakTable<ContainerInfo, MountRoots>();
 
@@ -82,75 +86,252 @@ namespace Microsoft.VisualStudio.Services.Agent.Util
 
         /// <summary>
         /// Lists files like Directory.EnumerateFiles. With a container, the folder is checked
-        /// first, and each linked folder is checked before it's entered, so files outside the
-        /// mounts aren't listed.
+        /// first, and each linked folder is checked before it's entered, so when enforced, files
+        /// outside the mounts aren't listed.
         /// </summary>
-        public static IEnumerable<string> EnumerateFilesWithinMounts(ContainerInfo container, string rootPath, string searchPattern, SearchOption searchOption)
+        public static IEnumerable<string> EnumerateFiles(AgentTaskPluginExecutionContext context, string rootPath, string searchPattern, SearchOption searchOption)
         {
-            return EnumerateWithinMounts(
-                container,
+            return Enumerate(
+                context,
                 rootPath,
                 searchPattern,
                 searchOption,
                 () => Directory.EnumerateFiles(rootPath, searchPattern, searchOption),
-                rootPath,
+                () => rootPath,
                 (ref FileSystemEntry entry) => entry.ToSpecifiedFullPath());
         }
 
         /// <summary>
-        /// Same as EnumerateFilesWithinMounts, but returns FileInfo like DirectoryInfo.EnumerateFiles.
+        /// Same as EnumerateFiles, but returns FileInfo like DirectoryInfo.EnumerateFiles.
         /// </summary>
-        public static IEnumerable<FileInfo> EnumerateFileInfosWithinMounts(ContainerInfo container, string rootPath, string searchPattern, SearchOption searchOption)
+        public static IEnumerable<FileInfo> EnumerateFileInfos(AgentTaskPluginExecutionContext context, string rootPath, string searchPattern, SearchOption searchOption)
         {
-            return EnumerateWithinMounts(
-                container,
+            return Enumerate(
+                context,
                 rootPath,
                 searchPattern,
                 searchOption,
                 () => new DirectoryInfo(rootPath).EnumerateFiles(searchPattern, searchOption),
-                new DirectoryInfo(rootPath).FullName,
+                () => new DirectoryInfo(rootPath).FullName,
                 (ref FileSystemEntry entry) => (FileInfo)entry.ToFileSystemInfo());
         }
 
-        private static IEnumerable<T> EnumerateWithinMounts<T>(
-            ContainerInfo container,
+        private static IEnumerable<T> Enumerate<T>(
+            AgentTaskPluginExecutionContext context,
             string rootPath,
             string searchPattern,
             SearchOption searchOption,
             Func<IEnumerable<T>> enumerate,
-            string enumerationRoot,
+            Func<string> enumerationRoot,
             FileSystemEnumerable<T>.FindTransform transform)
         {
-            if (container == null)
+            ContainerInfo container = context?.Container;
+            CheckState state = GetCheckState(context);
+            if (container == null || state.Mode == CheckMode.Off)
             {
                 return enumerate();
             }
 
-            if (searchOption == SearchOption.AllDirectories && !string.Equals(searchPattern, "*", StringComparison.Ordinal))
+            bool listSubfolders = searchOption == SearchOption.AllDirectories;
+            bool rootChecked = TryCheck(context, state, () =>
             {
-                throw new ArgumentException("Only '*' is supported when listing subfolders.", nameof(searchPattern));
+                if (listSubfolders && !string.Equals(searchPattern, "*", StringComparison.Ordinal))
+                {
+                    throw new ArgumentException("Only '*' is supported when listing subfolders.", nameof(searchPattern));
+                }
+
+                ResolveAndCheck(GetMountRoots(container), rootPath, write: false, out _);
+                return true;
+            }, out _);
+
+            if (!rootChecked || !listSubfolders)
+            {
+                return enumerate();
             }
 
             MountRoot[] roots = GetMountRoots(container);
-            ResolveAndCheck(roots, rootPath, write: false, out _);
-            if (searchOption == SearchOption.TopDirectoryOnly)
-            {
-                return enumerate();
-            }
-
-            return new FileSystemEnumerable<T>(enumerationRoot, transform, s_recurseOptions)
+            return new FileSystemEnumerable<T>(enumerationRoot(), transform, s_recurseOptions)
             {
                 ShouldIncludePredicate = (ref FileSystemEntry entry) => !entry.IsDirectory,
                 ShouldRecursePredicate = (ref FileSystemEntry entry) =>
                 {
                     if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
                     {
-                        ResolveAndCheck(roots, entry.ToFullPath(), write: false, out _);
+                        string link = entry.ToFullPath();
+                        TryCheck(context, state, () => ResolveAndCheck(roots, link, write: false, out _), out _);
                     }
 
                     return true;
                 }
             };
+        }
+
+        public static bool IsEnforced(AgentTaskPluginExecutionContext context)
+        {
+            return GetCheckState(context).Mode == CheckMode.Enforce;
+        }
+
+        public static bool IsChecking(AgentTaskPluginExecutionContext context)
+        {
+            return GetCheckState(context).Mode != CheckMode.Off;
+        }
+
+        /// <summary>
+        /// Checks a path and returns the path to use: the checked path when the check is
+        /// enforced, otherwise the path as given.
+        /// </summary>
+        public static string CheckPath(AgentTaskPluginExecutionContext context, string path, bool write)
+        {
+            CheckState state = GetCheckState(context);
+            return state.Mode == CheckMode.Off ? path : CheckPathCore(context, state, path, write);
+        }
+
+        private static string CheckPathCore(AgentTaskPluginExecutionContext context, CheckState state, string path, bool write)
+        {
+            return Check(context, state, () => EnsureWithinMounts(context.Container, path, write), path);
+        }
+
+        /// <summary>
+        /// Runs a check if EnforceContainerBoundary or ContainerBoundaryTelemetry is on. When
+        /// enforced, returns the check's result and lets a failure fail the task. Otherwise
+        /// returns <paramref name="unchanged"/> and never fails.
+        /// </summary>
+        public static T Check<T>(AgentTaskPluginExecutionContext context, Func<T> check, T unchanged)
+        {
+            return Check(context, GetCheckState(context), check, unchanged);
+        }
+
+        public static void Check(AgentTaskPluginExecutionContext context, Action check)
+        {
+            TryCheck(context, GetCheckState(context), () =>
+            {
+                check();
+                return true;
+            }, out _);
+        }
+
+        private static T Check<T>(AgentTaskPluginExecutionContext context, CheckState state, Func<T> check, T unchanged)
+        {
+            return TryCheck(context, state, check, out T result) && state.Mode == CheckMode.Enforce ? result : unchanged;
+        }
+
+        /// <summary>
+        /// Runs a check and returns true if it ran and passed. When enforced, a failure is thrown.
+        /// With only ContainerBoundaryTelemetry on, a failure returns false, and after the first
+        /// failure in a task no more checks run. On container steps, the first failure is kept
+        /// for the task's telemetry event.
+        /// </summary>
+        public static bool TryCheck<T>(AgentTaskPluginExecutionContext context, Func<T> check, out T result)
+        {
+            return TryCheck(context, GetCheckState(context), check, out result);
+        }
+
+        private static bool TryCheck<T>(AgentTaskPluginExecutionContext context, CheckState state, Func<T> check, out T result)
+        {
+            result = default;
+            bool hasContainer = context?.Container != null;
+            if (state.Mode == CheckMode.Off ||
+                (state.Mode == CheckMode.Record && (!hasContainer || Volatile.Read(ref state.Problem) != null)))
+            {
+                return false;
+            }
+
+            if (hasContainer && !Volatile.Read(ref state.Ran))
+            {
+                Volatile.Write(ref state.Ran, true);
+            }
+
+            try
+            {
+                result = check();
+                return true;
+            }
+            catch (Exception ex) when (hasContainer && state.Keep(ex) && state.Mode == CheckMode.Record)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// With ContainerBoundaryTelemetry on, sends one event for the task: the first failed
+        /// check, or InsideMounts if the task completed and all its checks passed. Sends nothing
+        /// if no check ran on a container step.
+        /// </summary>
+        public static void PublishTelemetry(AgentTaskPluginExecutionContext context, string task, bool taskCompleted)
+        {
+            try
+            {
+                if (context == null || !s_checkStates.TryGetValue(context, out CheckState state) || !state.Telemetry)
+                {
+                    return;
+                }
+
+                string mountCheck = Volatile.Read(ref state.Problem) ??
+                    (taskCompleted && Volatile.Read(ref state.Ran) ? "InsideMounts" : null);
+                if (mountCheck == null)
+                {
+                    return;
+                }
+
+                context.PublishTelemetry(TelemetryArea, TelemetryFeature, new Dictionary<string, string>
+                {
+                    { "Task", task ?? string.Empty },
+                    { "MountCheck", mountCheck },
+                    { "EnforceOn", (state.Mode == CheckMode.Enforce).ToString() },
+                    { "PlanId", context.Variables?.GetValueOrDefault("system.planid")?.Value ?? string.Empty },
+                    { "JobId", context.Variables?.GetValueOrDefault("system.jobid")?.Value ?? string.Empty }
+                });
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private enum CheckMode
+        {
+            Off,
+            Record,
+            Enforce
+        }
+
+        private sealed class CheckState
+        {
+            public CheckMode Mode;
+            public bool Telemetry;
+            public bool Ran;
+            public string Problem;
+
+            public bool Keep(Exception ex)
+            {
+                Interlocked.CompareExchange(ref Problem, ex.Data[ProblemKey] as string ?? "CheckError", null);
+                return true;
+            }
+        }
+
+        private static CheckState GetCheckState(AgentTaskPluginExecutionContext context)
+        {
+            if (context == null)
+            {
+                return s_offState;
+            }
+
+            return s_checkStates.GetValue(context, c =>
+            {
+                bool enforce = AgentKnobs.EnforceContainerBoundary.GetValue(c).AsBoolean();
+                bool telemetry = AgentKnobs.ContainerBoundaryTelemetry.GetValue(c).AsBoolean();
+                return new CheckState
+                {
+                    Mode = enforce ? CheckMode.Enforce : telemetry ? CheckMode.Record : CheckMode.Off,
+                    Telemetry = telemetry
+                };
+            });
+        }
+
+        private static InvalidOperationException BoundaryException(string problem, string message, Exception innerException = null)
+        {
+            var ex = new InvalidOperationException(message, innerException);
+            ex.Data[ProblemKey] = problem;
+            return ex;
         }
 
         /// <summary>
@@ -171,71 +352,11 @@ namespace Microsoft.VisualStudio.Services.Agent.Util
             {
                 if (root.Mount.ReadOnly && IsUnderOrEqual(resolved, root.ResolvedPath))
                 {
-                    throw new InvalidOperationException(
+                    throw BoundaryException(
+                        "ReadOnlyMount",
                         $"Path '{path}' resolves to '{resolved}', which contains '{root.ResolvedPath}', a read-only mount of the container.");
                 }
             }
-        }
-
-        public static void PublishAudit(AgentTaskPluginExecutionContext context, string task, string operation, string path, bool write)
-        {
-            try
-            {
-                if (context?.Container == null || string.IsNullOrEmpty(path))
-                {
-                    return;
-                }
-
-                string fullPath = Path.GetFullPath(path);
-                var properties = new Dictionary<string, string>
-                {
-                    { "Task", task },
-                    { "Operation", operation },
-                    { "MountCheck", GetMountCheck(context.Container, fullPath, write) },
-                    { "FlagOn", AgentKnobs.EnforceContainerBoundary.GetValue(context).AsBoolean().ToString() },
-                    { "PlanId", GetVariable(context, "system.planid") },
-                    { "JobId", GetVariable(context, "system.jobid") }
-                };
-
-                context.PublishTelemetry(AuditArea, AuditFeature, properties);
-            }
-            catch (Exception)
-            {
-            }
-        }
-
-        private static string GetMountCheck(ContainerInfo container, string fullPath, bool write)
-        {
-            MountVolume mostSpecific = null;
-            int mostSpecificLength = -1;
-            foreach (MountVolume mount in container.MountVolumes)
-            {
-                if (string.IsNullOrEmpty(mount.SourceVolumePath) || !Path.IsPathRooted(mount.SourceVolumePath))
-                {
-                    continue;
-                }
-
-                string source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(mount.SourceVolumePath));
-                if (IsUnderOrEqual(source, fullPath) && source.Length >= mostSpecificLength)
-                {
-                    mostSpecific = mount;
-                    mostSpecificLength = source.Length;
-                }
-            }
-
-            if (mostSpecific == null)
-            {
-                return "OutsideMounts";
-            }
-
-            return write && mostSpecific.ReadOnly ? "ReadOnlyMount" : "InsideMounts";
-        }
-
-        private static string GetVariable(AgentTaskPluginExecutionContext context, string name)
-        {
-            return context.Variables != null && context.Variables.TryGetValue(name, out VariableValue value)
-                ? value?.Value ?? string.Empty
-                : string.Empty;
         }
 
         /// <summary>
@@ -354,13 +475,15 @@ namespace Microsoft.VisualStudio.Services.Agent.Util
 
             if (mostSpecific == null)
             {
-                throw new InvalidOperationException(
+                throw BoundaryException(
+                    "OutsideMounts",
                     $"Path '{path}' resolves to '{resolved}', which is outside the mounts of the container.");
             }
 
             if (write && mostSpecific.Mount.ReadOnly)
             {
-                throw new InvalidOperationException(
+                throw BoundaryException(
+                    "ReadOnlyMount",
                     $"Path '{path}' resolves to '{resolved}', which is inside a read-only mount of the container.");
             }
         }
@@ -432,7 +555,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Util
                 {
                     if (roots != null)
                     {
-                        throw new InvalidOperationException(
+                        throw BoundaryException(
+                            "CannotRead",
                             $"Path '{current}' can't be read, so it can't be checked against the mounts of the container.");
                     }
 
@@ -465,7 +589,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Util
             {
                 if (roots != null)
                 {
-                    throw new InvalidOperationException(
+                    throw BoundaryException(
+                        "CannotRead",
                         $"Path '{path}' is a link whose target can't be read, so it can't be checked against the mounts of the container.", ex);
                 }
 
@@ -549,7 +674,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Util
 
                 if (!TryGetAttributes(entry, out FileAttributes current))
                 {
-                    throw new InvalidOperationException(
+                    throw BoundaryException(
+                        "CannotRead",
                         $"Path '{entry}' can't be read, so it can't be checked against the mounts of the container.");
                 }
 

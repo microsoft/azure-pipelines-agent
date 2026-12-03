@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 using Agent.Sdk;
+using Microsoft.TeamFoundation.DistributedTask.WebApi;
 using Microsoft.VisualStudio.Services.Agent.Util;
 using Moq;
 using System;
@@ -364,10 +365,13 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Util
             }
         }
 
-        [Fact]
+        [Theory]
         [Trait("Level", "L0")]
         [Trait("Category", "Util")]
-        public void EnumerateFilesWithinMounts_ListsSameFilesAsDirectoryEnumerateFiles()
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        public void EnumerateFiles_ListsSameFilesAsDirectoryEnumerateFiles(bool enforce, bool telemetry)
         {
             string root = Directory.CreateDirectory(Path.Combine(_mount, "staging")).FullName;
             string realTarget = Directory.CreateDirectory(Path.Combine(_mount, "realtarget")).FullName;
@@ -376,9 +380,10 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Util
             File.WriteAllText(Path.Combine(root, "sub", "b.txt"), "b");
             File.WriteAllText(Path.Combine(realTarget, "c.txt"), "c");
             CreateDirectoryLink(Path.Combine(root, "inside"), realTarget);
+            AgentTaskPluginExecutionContext context = CreateContext(enforce, telemetry, new List<string>());
 
             string[] expected = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal).ToArray();
-            string[] actual = PluginFileAccessGuard.EnumerateFilesWithinMounts(_container, root, "*", SearchOption.AllDirectories)
+            string[] actual = PluginFileAccessGuard.EnumerateFiles(context, root, "*", SearchOption.AllDirectories)
                 .OrderBy(p => p, StringComparer.Ordinal).ToArray();
 
             Assert.Equal(expected, actual);
@@ -388,32 +393,131 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Util
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Util")]
-        public void PublishAudit_SendsMountCheckWithoutPath()
+        public void EnumerateFiles_WithOnlyTelemetryOn_ListsFilesBehindLinkOutsideMountsAndRecordsIt()
         {
-            var messages = new List<string>();
+            string root = Directory.CreateDirectory(Path.Combine(_mount, "staging")).FullName;
+            File.WriteAllText(Path.Combine(root, "a.txt"), "a");
+            File.WriteAllText(Path.Combine(_outside, "hostonly.txt"), "b");
+            CreateDirectoryLink(Path.Combine(root, "peek"), _outside);
+            var output = new List<string>();
+            AgentTaskPluginExecutionContext context = CreateContext(enforce: false, telemetry: true, output);
+
+            string[] expected = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal).ToArray();
+            string[] actual = PluginFileAccessGuard.EnumerateFiles(context, root, "*", SearchOption.AllDirectories)
+                .OrderBy(p => p, StringComparer.Ordinal).ToArray();
+            PluginFileAccessGuard.PublishTelemetry(context, "TestTask", taskCompleted: true);
+
+            Assert.Equal(expected, actual);
+            Assert.Contains(Path.Combine(root, "peek", "hostonly.txt"), actual);
+            Assert.Contains("\"MountCheck\":\"OutsideMounts\"", Assert.Single(GetTelemetryEvents(output)));
+        }
+
+        [Theory]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Util")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Check_ReturnsCheckedValueOnlyWhenEnforced(bool enforce)
+        {
+            AgentTaskPluginExecutionContext context = CreateContext(enforce, telemetry: true, new List<string>());
+
+            Assert.Equal(enforce ? "checked" : "original", PluginFileAccessGuard.Check(context, () => "checked", "original"));
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Util")]
+        public void CheckPath_WithOnlyTelemetryOn_KeepsPathsNeverFailsAndRecordsFirstProblem()
+        {
+            var output = new List<string>();
+            AgentTaskPluginExecutionContext context = CreateContext(enforce: false, telemetry: true, output);
+            string outsidePath = Path.Combine(_outside, "a");
+            string readOnlyPath = Path.Combine(_readOnlyMount, "a");
+
+            Assert.Equal(outsidePath, PluginFileAccessGuard.CheckPath(context, outsidePath, write: true));
+            Assert.Equal(readOnlyPath, PluginFileAccessGuard.CheckPath(context, readOnlyPath, write: true));
+            PluginFileAccessGuard.PublishTelemetry(context, "TestTask", taskCompleted: true);
+
+            Assert.Contains("\"MountCheck\":\"OutsideMounts\"", Assert.Single(GetTelemetryEvents(output)));
+        }
+
+        [Theory]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Util")]
+        [InlineData(false, true, "inside", true, "InsideMounts")]
+        [InlineData(false, true, "inside", false, null)]
+        [InlineData(false, true, "readonly", false, "ReadOnlyMount")]
+        [InlineData(true, true, "outside", false, "OutsideMounts")]
+        [InlineData(true, true, "inside", true, "InsideMounts")]
+        [InlineData(true, false, "outside", false, null)]
+        [InlineData(false, false, "outside", true, null)]
+        public void PublishTelemetry_SendsOneEventOnlyWhenTelemetryIsOn(bool enforce, bool telemetry, string target, bool taskCompleted, string expected)
+        {
+            var output = new List<string>();
+            AgentTaskPluginExecutionContext context = CreateContext(enforce, telemetry, output);
+            string path = Path.Combine(target == "inside" ? _mount : target == "readonly" ? _readOnlyMount : _outside, "a");
+
+            if (enforce && target != "inside")
+            {
+                Assert.Throws<InvalidOperationException>(() => PluginFileAccessGuard.CheckPath(context, path, write: true));
+            }
+            else
+            {
+                Assert.Equal(path, PluginFileAccessGuard.CheckPath(context, path, write: true));
+            }
+
+            PluginFileAccessGuard.PublishTelemetry(context, "TestTask", taskCompleted);
+
+            string[] events = GetTelemetryEvents(output);
+            if (expected == null)
+            {
+                Assert.Empty(events);
+            }
+            else
+            {
+                string telemetryEvent = Assert.Single(events);
+                Assert.Contains($"\"MountCheck\":\"{expected}\"", telemetryEvent);
+                Assert.Contains($"\"EnforceOn\":\"{enforce}\"", telemetryEvent);
+                Assert.Contains("\"Task\":\"TestTask\"", telemetryEvent);
+                Assert.Contains("\"PlanId\":\"plan\"", telemetryEvent);
+                Assert.Contains("\"JobId\":\"job\"", telemetryEvent);
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Util")]
+        public void PublishTelemetry_SendsNothingForStepWithoutContainer()
+        {
+            var output = new List<string>();
+            AgentTaskPluginExecutionContext context = CreateContext(enforce: false, telemetry: true, output);
+            context.Container = null;
+            string path = Path.Combine(_outside, "a");
+
+            Assert.Equal(path, PluginFileAccessGuard.CheckPath(context, path, write: true));
+            PluginFileAccessGuard.PublishTelemetry(context, "TestTask", taskCompleted: true);
+
+            Assert.Empty(GetTelemetryEvents(output));
+        }
+
+        private AgentTaskPluginExecutionContext CreateContext(bool enforce, bool telemetry, List<string> output)
+        {
             var trace = new Mock<ITraceWriter>();
             trace
                 .Setup(writer => writer.Info(It.IsAny<string>(), It.IsAny<string>()))
-                .Callback((string message, string operation) => messages.Add(message));
-            var context = new AgentTaskPluginExecutionContext(trace.Object) { Container = _container };
-            string link = Path.Combine(_mount, "link");
-            CreateDirectoryLink(link, _outside);
+                .Callback((string message, string operation) => output.Add(message));
+            var context = new AgentTaskPluginExecutionContext(trace.Object);
+            context.Variables["DistributedTask.Agent.EnforceContainerBoundary"] = new VariableValue(enforce.ToString());
+            context.Variables["DistributedTask.Agent.ContainerBoundaryTelemetry"] = new VariableValue(telemetry.ToString());
+            context.Variables["system.planid"] = new VariableValue("plan");
+            context.Variables["system.jobid"] = new VariableValue("job");
+            context.Container = _container;
+            return context;
+        }
 
-            PluginFileAccessGuard.PublishAudit(context, "Task", "Read", Path.Combine(_mount, "a"), write: false);
-            PluginFileAccessGuard.PublishAudit(context, "Task", "Read", Path.Combine(link, "a"), write: false);
-            PluginFileAccessGuard.PublishAudit(context, "Task", "Read", Path.Combine(_readOnlyMount, "a"), write: false);
-            PluginFileAccessGuard.PublishAudit(context, "Task", "Write", Path.Combine(_readOnlyMount, "a"), write: true);
-            PluginFileAccessGuard.PublishAudit(context, "Task", "Read", Path.Combine(_outside, "a"), write: false);
-            PluginFileAccessGuard.PublishAudit(new AgentTaskPluginExecutionContext(trace.Object), "Task", "Read", Path.Combine(_outside, "a"), write: false);
-
-            Assert.Equal(5, messages.Count);
-            Assert.All(messages, message => Assert.StartsWith("##vso[telemetry.publish area=AzurePipelinesAgent;feature=ContainerBoundaryAudit]", message));
-            Assert.All(messages, message => Assert.DoesNotContain(Path.GetFileName(_root), message));
-            Assert.Contains("\"MountCheck\":\"InsideMounts\"", messages[0]);
-            Assert.Contains("\"MountCheck\":\"InsideMounts\"", messages[1]);
-            Assert.Contains("\"MountCheck\":\"InsideMounts\"", messages[2]);
-            Assert.Contains("\"MountCheck\":\"ReadOnlyMount\"", messages[3]);
-            Assert.Contains("\"MountCheck\":\"OutsideMounts\"", messages[4]);
+        internal static string[] GetTelemetryEvents(IEnumerable<string> output)
+        {
+            return output.Where(message => message.StartsWith("##vso[telemetry.publish area=AzurePipelinesAgent;feature=ContainerBoundaryAudit]", StringComparison.Ordinal)).ToArray();
         }
 
         private static void SetDenyRule(string directory, FileSystemRights rights, bool deny)

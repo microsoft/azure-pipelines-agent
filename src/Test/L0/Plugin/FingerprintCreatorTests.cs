@@ -13,6 +13,7 @@ using BuildXL.Cache.ContentStore.Interfaces.Utils;
 using Microsoft.TeamFoundation.DistributedTask.WebApi;
 using Microsoft.VisualStudio.Services.Agent.Util;
 using Microsoft.VisualStudio.Services.PipelineCache.WebApi;
+using Moq;
 using Xunit;
 using Pipelines = Microsoft.TeamFoundation.DistributedTask.Pipelines;
 
@@ -251,6 +252,55 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.PipelineCache
             {
                 IOUtil.DeleteDirectory(root, CancellationToken.None);
             }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public void Fingerprint_WithOnlyTelemetryOn_GivesSameKeyAsFlagsOffAndRecordsLinkOutOfContainerMounts()
+        {
+            string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                string mount = Directory.CreateDirectory(Path.Combine(root, "mount")).FullName;
+                string outside = Directory.CreateDirectory(Path.Combine(root, "outside")).FullName;
+                File.WriteAllText(Path.Combine(mount, "inside.lock"), "content");
+                File.WriteAllText(Path.Combine(outside, "hostonly.lock"), "content");
+                Util.PluginFileAccessGuardL0.CreateDirectoryLink(Path.Combine(mount, "peek"), outside);
+
+                var offOutput = new List<string>();
+                var telemetryOutput = new List<string>();
+                AgentTaskPluginExecutionContext offContext = CreateContainerContext(mount, telemetry: false, offOutput);
+                AgentTaskPluginExecutionContext telemetryContext = CreateContainerContext(mount, telemetry: true, telemetryOutput);
+
+                Fingerprint off = FingerprintCreator.EvaluateKeyToFingerprint(offContext, mount, new[] { $"{mount}/**/*.lock" });
+                Fingerprint withTelemetry = FingerprintCreator.EvaluateKeyToFingerprint(telemetryContext, mount, new[] { $"{mount}/**/*.lock" });
+                PluginFileAccessGuard.PublishTelemetry(offContext, "SavePipelineCacheV0", taskCompleted: true);
+                PluginFileAccessGuard.PublishTelemetry(telemetryContext, "SavePipelineCacheV0", taskCompleted: true);
+
+                Assert.Equal(off.Segments, withTelemetry.Segments);
+                Assert.Contains(offOutput, message => message.Contains("hostonly.lock"));
+                Assert.Contains(telemetryOutput, message => message.Contains("hostonly.lock"));
+                Assert.Empty(Util.PluginFileAccessGuardL0.GetTelemetryEvents(offOutput));
+                Assert.Contains("\"MountCheck\":\"OutsideMounts\"", Assert.Single(Util.PluginFileAccessGuardL0.GetTelemetryEvents(telemetryOutput)));
+            }
+            finally
+            {
+                IOUtil.DeleteDirectory(root, CancellationToken.None);
+            }
+        }
+
+        private static AgentTaskPluginExecutionContext CreateContainerContext(string mount, bool telemetry, List<string> output)
+        {
+            var trace = new Mock<ITraceWriter>();
+            trace
+                .Setup(writer => writer.Info(It.IsAny<string>(), It.IsAny<string>()))
+                .Callback((string message, string operation) => output.Add(message));
+            var context = new AgentTaskPluginExecutionContext(trace.Object);
+            context.Variables["DistributedTask.Agent.ContainerBoundaryTelemetry"] = new VariableValue(telemetry.ToString());
+            context.Container = new ContainerInfo(new Pipelines.ContainerResource() { Alias = "container", Image = "foo" }, isJobContainer: false);
+            context.Container.MountVolumes.Add(new MountVolume(mount, "/mount"));
+            return context;
         }
 
         [Fact]

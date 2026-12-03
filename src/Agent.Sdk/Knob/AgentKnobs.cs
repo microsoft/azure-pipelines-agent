@@ -976,5 +976,11 @@ namespace Agent.Sdk.Knob
             "If true, fail the task instead of proceeding when a path used by Plugin Tasks running on container steps resolves outside the container's allowed mounts.",
             new PipelineFeatureSource("EnforceContainerBoundary"),
             new BuiltInDefaultKnobSource("false"));
+
+        public static readonly Knob ContainerBoundaryTelemetry = new Knob(
+            nameof(ContainerBoundaryTelemetry),
+            "If true, Plugin Tasks running on container steps run the container boundary checks and send one telemetry event per task with the result. The task fails only if EnforceContainerBoundary is also true.",
+            new PipelineFeatureSource("ContainerBoundaryTelemetry"),
+            new BuiltInDefaultKnobSource("false"));
     }
 }

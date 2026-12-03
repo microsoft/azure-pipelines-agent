@@ -2,7 +2,6 @@
 // Licensed under the MIT License.
 
 using Agent.Sdk;
-using Agent.Sdk.Knob;
 using BuildXL.Cache.ContentStore.Interfaces.Utils;
 using Microsoft.VisualStudio.Services.Agent.Util;
 using Microsoft.VisualStudio.Services.PipelineCache.WebApi;
@@ -205,8 +204,6 @@ namespace Agent.Plugins.PipelineCache
             string filePathRoot,
             IEnumerable<string> keySegments)
         {
-            bool enforceContainerBoundary = AgentKnobs.EnforceContainerBoundary.GetValue(context).AsBoolean();
-
             // Quickly validate all segments
             foreach (string keySegment in keySegments)
             {
@@ -307,19 +304,13 @@ namespace Agent.Plugins.PipelineCache
                         Enumeration enumerate = kvp.Key;
                         List<string> absoluteIncludeGlobs = kvp.Value;
                         context.Verbose($"Enumerating starting at root `{enumerate.RootPath}` with pattern `{enumerate.Pattern}` and depth `{enumerate.Depth}`.");
-                        IEnumerable<string> files = enforceContainerBoundary && context.Container != null
-                            ? PluginFileAccessGuard.EnumerateFilesWithinMounts(context.Container, enumerate.RootPath, enumerate.Pattern, enumerate.Depth)
-                            : Directory.EnumerateFiles(enumerate.RootPath, enumerate.Pattern, enumerate.Depth);
+                        IEnumerable<string> files = PluginFileAccessGuard.EnumerateFiles(context, enumerate.RootPath, enumerate.Pattern, enumerate.Depth);
                         Func<string, bool> filter = CreateFilter(context, absoluteIncludeGlobs, absoluteExcludeRules);
                         files = files.Where(f => filter(f)).Distinct();
 
                         foreach (string path in files)
                         {
-                            string resolvedPath = path;
-                            if (enforceContainerBoundary)
-                            {
-                                resolvedPath = PluginFileAccessGuard.EnsureWithinMounts(context.Container, path, write: false);
-                            }
+                            string resolvedPath = PluginFileAccessGuard.CheckPath(context, path, write: false);
 
                             using (var fs = new FileStream(resolvedPath, FileMode.Open, FileAccess.Read, FileShare.Read))
                             {

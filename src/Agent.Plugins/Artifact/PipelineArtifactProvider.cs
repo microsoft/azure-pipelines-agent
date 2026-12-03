@@ -6,7 +6,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Threading;
 using Agent.Sdk;
-using Agent.Sdk.Knob;
 using Agent.Plugins.PipelineArtifact.Telemetry;
 using Microsoft.TeamFoundation.Build.WebApi;
 using BuildXL.Cache.ContentStore.Hashing;
@@ -178,14 +177,12 @@ namespace Agent.Plugins
         // The client writes the files itself, so the folder and its contents are checked first.
         internal static string EnsureTargetWithinMounts(AgentTaskPluginExecutionContext context, string targetDirectory)
         {
-            if (!AgentKnobs.EnforceContainerBoundary.GetValue(context).AsBoolean())
+            return PluginFileAccessGuard.Check(context, () =>
             {
-                return targetDirectory;
-            }
-
-            targetDirectory = PluginFileAccessGuard.EnsureWithinMounts(context.Container, targetDirectory, write: true);
-            PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, targetDirectory, write: true);
-            return targetDirectory;
+                string checkedDirectory = PluginFileAccessGuard.EnsureWithinMounts(context.Container, targetDirectory, write: true);
+                PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, checkedDirectory, write: true);
+                return checkedDirectory;
+            }, targetDirectory);
         }
     }
 }

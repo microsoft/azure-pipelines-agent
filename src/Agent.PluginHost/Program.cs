@@ -63,12 +63,15 @@ namespace Agent.PluginHost
                     }
 
                     AssemblyLoadContext.Default.Resolving += ResolveAssembly;
+                    IAgentTaskPlugin taskPlugin = null;
+                    bool taskCompleted = false;
                     try
                     {
                         Type type = Type.GetType(assemblyQualifiedName, throwOnError: true);
-                        var taskPlugin = Activator.CreateInstance(type) as IAgentTaskPlugin;
+                        taskPlugin = Activator.CreateInstance(type) as IAgentTaskPlugin;
                         ArgUtil.NotNull(taskPlugin, nameof(taskPlugin));
                         taskPlugin.RunAsync(executionContext, tokenSource.Token).GetAwaiter().GetResult();
+                        taskCompleted = true;
                     }
                     catch (SocketException ex)
                     {
@@ -85,6 +88,7 @@ namespace Agent.PluginHost
                     }
                     finally
                     {
+                        PluginFileAccessGuard.PublishTelemetry(executionContext, taskPlugin?.GetType().Name, taskCompleted);
                         AssemblyLoadContext.Default.Resolving -= ResolveAssembly;
                     }
 

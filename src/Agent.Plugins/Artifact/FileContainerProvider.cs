@@ -133,12 +133,9 @@ namespace Agent.Plugins
 
             tracer.Info($"Start downloading FCS artifact- {artifact.Name}");
 
-            bool enforceContainerBoundary = AgentKnobs.EnforceContainerBoundary.GetValue(context).AsBoolean();
+            bool enforceContainerBoundary = PluginFileAccessGuard.IsEnforced(context);
 
-            if (enforceContainerBoundary)
-            {
-                rootPath = PluginFileAccessGuard.EnsureWithinMounts(context.Container, rootPath, write: true);
-            }
+            rootPath = PluginFileAccessGuard.CheckPath(context, rootPath, write: true);
 
             if (!isSingleArtifactDownload && items.Any())
             {
@@ -149,10 +146,7 @@ namespace Agent.Plugins
             Parallel.ForEach(folderItems, (folder) =>
             {
                 var targetPath = ResolveTargetPath(rootPath, folder, containerIdAndRoot.Item2, downloadParameters.IncludeArtifactNameInPath);
-                if (enforceContainerBoundary)
-                {
-                    targetPath = PluginFileAccessGuard.EnsureWithinMounts(context.Container, targetPath, write: true);
-                }
+                targetPath = PluginFileAccessGuard.CheckPath(context, targetPath, write: true);
                 Directory.CreateDirectory(targetPath);
             });
 
@@ -213,15 +207,16 @@ namespace Agent.Plugins
                 {
                     var targetPath = ResolveTargetPath(rootPath, item, containerIdAndRoot.Item2, downloadParameters.IncludeArtifactNameInPath);
                     var directory = Path.GetDirectoryName(targetPath);
-                    if (enforceContainerBoundary)
-                    {
-                        directory = PluginFileAccessGuard.EnsureWithinMounts(context.Container, directory, write: true);
-                    }
+                    directory = PluginFileAccessGuard.CheckPath(context, directory, write: true);
                     Directory.CreateDirectory(directory);
-                    if (enforceContainerBoundary)
+                    if (PluginFileAccessGuard.IsChecking(context))
                     {
                         // Check the file too, not just its folder.
-                        targetPath = PluginFileAccessGuard.EnsureWithinMounts(context.Container, Path.Combine(directory, Path.GetFileName(targetPath)), write: true);
+                        string checkedFilePath = PluginFileAccessGuard.CheckPath(context, Path.Combine(directory, Path.GetFileName(targetPath)), write: true);
+                        if (enforceContainerBoundary)
+                        {
+                            targetPath = checkedFilePath;
+                        }
                     }
                     await AsyncHttpRetryHelper.InvokeVoidAsync(
                         async () =>
@@ -467,8 +462,6 @@ namespace Agent.Plugins
         {
             tracer.Info(StringUtil.Loc("TarSearchStart"));
 
-            bool enforceContainerBoundary = AgentKnobs.EnforceContainerBoundary.GetValue(context).AsBoolean();
-
             int tarsFoundCount = 0;
 
             foreach (var fileArtifactPath in fileArtifactPaths)
@@ -482,7 +475,7 @@ namespace Agent.Plugins
                     string relativeFileArtifactDirPath = Path.GetDirectoryName(relativeFileArtifactPath).TrimStart('/');
                     string extractedFilesDir = Path.Combine(extractedTarsTempPath, relativeFileArtifactDirPath);
 
-                    ExtractTar(fileArtifactPath, extractedFilesDir, context, enforceContainerBoundary);
+                    ExtractTar(fileArtifactPath, extractedFilesDir, context);
 
                     try
                     {
@@ -510,35 +503,30 @@ namespace Agent.Plugins
                 tracer.Info(StringUtil.Loc("TarsFound", tarsFoundCount));
 
                 string targetDirectory = Path.Combine(rootPath, "extracted_tars");
-                if (enforceContainerBoundary)
-                {
-                    targetDirectory = PluginFileAccessGuard.EnsureWithinMounts(context.Container, targetDirectory, write: true);
-                }
+                targetDirectory = PluginFileAccessGuard.CheckPath(context, targetDirectory, write: true);
                 Directory.CreateDirectory(targetDirectory);
-                if (enforceContainerBoundary)
-                {
-                    // Check the whole extracted tree before anything is moved.
-                    PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, extractedTarsTempPath, write: false);
-                }
-                MoveDirectory(extractedTarsTempPath, targetDirectory, context, enforceContainerBoundary);
+                // Check the whole extracted tree before anything is moved.
+                PluginFileAccessGuard.Check(context, () => PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, extractedTarsTempPath, write: false));
+                MoveDirectory(extractedTarsTempPath, targetDirectory, context);
             }
         }
 
         // Extracts tar archive at tarArchivePath to extractedFilesDir.
         // Uses 'tar' utility like this: tar xf `tarArchivePath` --directory `extractedFilesDir`.
         // Throws if any errors are encountered.
-        private void ExtractTar(string tarArchivePath, string extractedFilesDir, AgentTaskPluginExecutionContext context, bool enforceContainerBoundary)
+        private void ExtractTar(string tarArchivePath, string extractedFilesDir, AgentTaskPluginExecutionContext context)
         {
             tracer.Info(StringUtil.Loc("TarExtraction", tarArchivePath));
 
-            if (enforceContainerBoundary)
+            // tar runs as a separate process, so its input and output are checked before it starts.
+            (tarArchivePath, extractedFilesDir) = PluginFileAccessGuard.Check(context, () =>
             {
-                tarArchivePath = Path.GetFullPath(tarArchivePath);
-                extractedFilesDir = Path.GetFullPath(extractedFilesDir);
-                // tar runs as a separate process, so its input and output are checked before it starts.
-                PluginFileAccessGuard.EnsureWithinMounts(context.Container, tarArchivePath, write: true);
-                PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, extractedFilesDir, write: true);
-            }
+                string fullTarArchivePath = Path.GetFullPath(tarArchivePath);
+                string fullExtractedFilesDir = Path.GetFullPath(extractedFilesDir);
+                PluginFileAccessGuard.EnsureWithinMounts(context.Container, fullTarArchivePath, write: true);
+                PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, fullExtractedFilesDir, write: true);
+                return (fullTarArchivePath, fullExtractedFilesDir);
+            }, (tarArchivePath, extractedFilesDir));
 
             Directory.CreateDirectory(extractedFilesDir);
             var extractionProcessInfo = new ProcessStartInfo("tar")
@@ -561,40 +549,27 @@ namespace Agent.Plugins
         }
 
         // Recursively moves sourcePath directory to targetPath
-        private void MoveDirectory(string sourcePath, string targetPath, AgentTaskPluginExecutionContext context, bool enforceContainerBoundary)
+        private void MoveDirectory(string sourcePath, string targetPath, AgentTaskPluginExecutionContext context)
         {
-            if (enforceContainerBoundary)
-            {
-                sourcePath = PluginFileAccessGuard.EnsureWithinMounts(context.Container, sourcePath, write: false);
-                targetPath = PluginFileAccessGuard.EnsureWithinMounts(context.Container, targetPath, write: true);
-            }
+            sourcePath = PluginFileAccessGuard.CheckPath(context, sourcePath, write: false);
+            targetPath = PluginFileAccessGuard.CheckPath(context, targetPath, write: true);
 
             var sourceDirectoryInfo = new DirectoryInfo(sourcePath);
             foreach (FileInfo file in sourceDirectoryInfo.GetFiles("*", SearchOption.TopDirectoryOnly))
             {
-                string destinationFilePath = Path.Combine(targetPath, file.Name);
-                if (enforceContainerBoundary)
-                {
-                    destinationFilePath = PluginFileAccessGuard.EnsureWithinMounts(context.Container, destinationFilePath, write: true);
-                }
+                string destinationFilePath = PluginFileAccessGuard.CheckPath(context, Path.Combine(targetPath, file.Name), write: true);
                 file.MoveTo(destinationFilePath, true);
             }
             foreach (DirectoryInfo subdirectory in sourceDirectoryInfo.GetDirectories("*", SearchOption.TopDirectoryOnly))
             {
-                string sourceSubdirectoryPath = Path.Combine(sourcePath, subdirectory.Name);
-                string subdirectoryDestinationPath = Path.Combine(targetPath, subdirectory.Name);
-
-                if (enforceContainerBoundary)
-                {
-                    sourceSubdirectoryPath = PluginFileAccessGuard.EnsureWithinMounts(context.Container, sourceSubdirectoryPath, write: false);
-                    subdirectoryDestinationPath = PluginFileAccessGuard.EnsureWithinMounts(context.Container, subdirectoryDestinationPath, write: true);
-                }
+                string sourceSubdirectoryPath = PluginFileAccessGuard.CheckPath(context, Path.Combine(sourcePath, subdirectory.Name), write: false);
+                string subdirectoryDestinationPath = PluginFileAccessGuard.CheckPath(context, Path.Combine(targetPath, subdirectory.Name), write: true);
 
                 var subdirectoryDestination = new DirectoryInfo(subdirectoryDestinationPath);
 
                 if (subdirectoryDestination.Exists)
                 {
-                    MoveDirectory(sourceSubdirectoryPath, subdirectoryDestinationPath, context, enforceContainerBoundary);
+                    MoveDirectory(sourceSubdirectoryPath, subdirectoryDestinationPath, context);
                 }
                 else
                 {

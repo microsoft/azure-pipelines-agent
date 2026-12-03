@@ -165,8 +165,6 @@ namespace Agent.Plugins.PipelineArtifact
         {
             string artifactName = this.GetArtifactName(context);
 
-            PluginFileAccessGuard.PublishAudit(context, "DownloadPipelineArtifact@0", "Download", targetPath, write: true);
-
             // Create target directory if absent
             string fullPath = Path.GetFullPath(targetPath);
             bool isDir = Directory.Exists(fullPath);

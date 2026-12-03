@@ -213,8 +213,6 @@ namespace Agent.Plugins
         {
             Stopwatch watch = Stopwatch.StartNew();
 
-            bool enforceContainerBoundary = AgentKnobs.EnforceContainerBoundary.GetValue(context).AsBoolean();
-
             IEnumerable<Func<string, bool>> minimatchFuncs = MinimatchHelper.GetMinimatchFuncs(minimatchPatterns, this.tracer);
 
             var trimChars = new[] { '\\', '/' };
@@ -223,16 +221,12 @@ namespace Agent.Plugins
 
             var artifactName = new DirectoryInfo(sourcePath).Name;
 
-            bool localSourceInContainer = context.Container != null && !IsRemoteShare(sourcePath);
-            if (localSourceInContainer)
-            {
-                PluginFileAccessGuard.PublishAudit(context, "DownloadArtifact", "FileShareSource", sourcePath, write: false);
-            }
-
-            bool checkSource = enforceContainerBoundary && localSourceInContainer;
+            bool checkSource = context.Container != null
+                && PluginFileAccessGuard.TryCheck(context, () => !IsRemoteShare(sourcePath), out bool isLocalSource)
+                && isLocalSource;
 
             List<FileInfo> files = (checkSource
-                ? PluginFileAccessGuard.EnumerateFileInfosWithinMounts(context.Container, sourcePath, "*", SearchOption.AllDirectories)
+                ? PluginFileAccessGuard.EnumerateFileInfos(context, sourcePath, "*", SearchOption.AllDirectories)
                 : new DirectoryInfo(sourcePath).EnumerateFiles("*", SearchOption.AllDirectories)).ToList();
 
             ArtifactItemFilters filters = new ArtifactItemFilters(connection, tracer);
@@ -291,18 +285,12 @@ namespace Agent.Plugins
                     {
                         string tempPath = Path.Combine(destPath, Path.GetRelativePath(sourcePath, file.FullName));
                         context.OutputExternal(StringUtil.Loc("CopyFileToDestination", file, tempPath));
-                        string writePath = tempPath;
-                        if (enforceContainerBoundary)
-                        {
-                            // Also covers the folder created for this file.
-                            writePath = PluginFileAccessGuard.EnsureWithinMounts(context.Container, tempPath, write: true);
-                        }
+                        // Also covers the folder created for this file.
+                        string writePath = PluginFileAccessGuard.CheckPath(context, tempPath, write: true);
                         FileInfo tempFile = new System.IO.FileInfo(writePath);
-                        string readPath = file.FullName;
-                        if (checkSource)
-                        {
-                            readPath = PluginFileAccessGuard.EnsureWithinMounts(context.Container, readPath, write: false);
-                        }
+                        string readPath = checkSource
+                            ? PluginFileAccessGuard.CheckPath(context, file.FullName, write: false)
+                            : file.FullName;
                         using (StreamReader fileReader = GetFileReader(readPath))
                         {
                             await WriteStreamToFile(

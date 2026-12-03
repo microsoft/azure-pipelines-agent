@@ -110,8 +110,6 @@ namespace Agent.Plugins.BuildArtifacts
 
             targetPath = Path.IsPathFullyQualified(targetPath) ? targetPath : Path.GetFullPath(Path.Combine(defaultWorkingDirectory, targetPath));
 
-            PluginFileAccessGuard.PublishAudit(context, "DownloadBuildArtifacts@1", "Download", targetPath, write: true);
-
             var downloadOption = downloadType == "single" ? DownloadOptions.SingleDownload : DownloadOptions.MultiDownload;
 
             // Only a single download uses the artifactName input; downloading all artifacts uses the names returned by the service.
@@ -325,10 +323,7 @@ namespace Agent.Plugins.BuildArtifacts
             string fullPath = this.CreateDirectoryIfDoesntExist(context, targetPath);
             if (cleanDestinationFolderBool)
             {
-                if (AgentKnobs.EnforceContainerBoundary.GetValue(context).AsBoolean())
-                {
-                    PluginFileAccessGuard.EnsureNoReadOnlyMountWithin(context.Container, fullPath);
-                }
+                PluginFileAccessGuard.Check(context, () => PluginFileAccessGuard.EnsureNoReadOnlyMountWithin(context.Container, fullPath));
 
                 CleanDirectory(context, fullPath, token);
             }
@@ -356,11 +351,8 @@ namespace Agent.Plugins.BuildArtifacts
         private string CreateDirectoryIfDoesntExist(AgentTaskPluginExecutionContext context, string targetPath)
         {
             string fullPath = Path.GetFullPath(targetPath);
-            if (AgentKnobs.EnforceContainerBoundary.GetValue(context).AsBoolean())
-            {
-                // Also covers the optional clean-up of this folder.
-                fullPath = PluginFileAccessGuard.EnsureWithinMounts(context.Container, fullPath, write: true);
-            }
+            // Also covers the optional clean-up of this folder.
+            fullPath = PluginFileAccessGuard.CheckPath(context, fullPath, write: true);
             bool dirExists = Directory.Exists(fullPath);
             if (!dirExists)
             {

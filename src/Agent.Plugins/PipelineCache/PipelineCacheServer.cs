@@ -312,18 +312,20 @@ namespace Agent.Plugins.PipelineCache
 
         internal async Task<string> GetUploadPathAsync(ContentFormat contentFormat, AgentTaskPluginExecutionContext context, string path, CancellationToken cancellationToken)
         {
-            PluginFileAccessGuard.PublishAudit(context, "Cache", "Save", path, write: false);
-
             string uploadPath = path;
             if (contentFormat == ContentFormat.SingleTar)
             {
                 uploadPath = await TarUtils.ArchiveFilesToTarAsync(context, path, cancellationToken);
             }
-            else if (AgentKnobs.EnforceContainerBoundary.GetValue(context).AsBoolean())
+            else
             {
                 // The client reads the folder itself, so the folder and its contents are checked first.
-                uploadPath = PluginFileAccessGuard.EnsureWithinMounts(context.Container, uploadPath, write: false);
-                PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, uploadPath, write: false);
+                uploadPath = PluginFileAccessGuard.Check(context, () =>
+                {
+                    string checkedPath = PluginFileAccessGuard.EnsureWithinMounts(context.Container, path, write: false);
+                    PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, checkedPath, write: false);
+                    return checkedPath;
+                }, uploadPath);
             }
             return uploadPath;
         }
@@ -336,8 +338,6 @@ namespace Agent.Plugins.PipelineCache
             ContentFormat contentFormat,
             CancellationToken cancellationToken)
         {
-            PluginFileAccessGuard.PublishAudit(context, "Cache", "Restore", targetDirectory, write: true);
-
             if (contentFormat == ContentFormat.SingleTar)
             {
                 string manifestPath = Path.Combine(Path.GetTempPath(), $"{nameof(DedupManifestArtifactClient)}.{Path.GetRandomFileName()}.manifest");
@@ -375,12 +375,14 @@ namespace Agent.Plugins.PipelineCache
             }
             else
             {
-                if (AgentKnobs.EnforceContainerBoundary.GetValue(context).AsBoolean())
+                // The client writes the folder itself, so the folder and its contents are checked first.
+                string originalTargetDirectory = targetDirectory;
+                targetDirectory = PluginFileAccessGuard.Check(context, () =>
                 {
-                    // The client writes the folder itself, so the folder and its contents are checked first.
-                    targetDirectory = PluginFileAccessGuard.EnsureWithinMounts(context.Container, targetDirectory, write: true);
-                    PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, targetDirectory, write: true);
-                }
+                    string checkedDirectory = PluginFileAccessGuard.EnsureWithinMounts(context.Container, originalTargetDirectory, write: true);
+                    PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, checkedDirectory, write: true);
+                    return checkedDirectory;
+                }, originalTargetDirectory);
 
                 DownloadDedupManifestArtifactOptions options = DownloadDedupManifestArtifactOptions.CreateWithManifestId(
                     manifestId,
