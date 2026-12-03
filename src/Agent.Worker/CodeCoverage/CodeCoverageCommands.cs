@@ -114,6 +114,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.CodeCoverage
             try
             {
                 var filesToPublish = new List<Tuple<string, string>>();
+                var usingFallbackReportDirectory = false;
 
                 if (!Directory.Exists(newReportDirectory))
                 {
@@ -123,11 +124,17 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.CodeCoverage
                         executionContext.Warning(StringUtil.Loc("DirectoryNotFound", newReportDirectory));
                     }
                     newReportDirectory = GetCoverageDirectory(_buildId.ToString(), CodeCoverageConstants.ReportDirectory);
+                    usingFallbackReportDirectory = true;
                     Directory.CreateDirectory(newReportDirectory);
                 }
 
                 var summaryFileName = Path.GetFileName(_summaryFileLocation);
                 destinationSummaryFile = Path.Combine(newReportDirectory, CodeCoverageConstants.SummaryFileDirectory + _buildId, summaryFileName);
+                // Only a user-supplied report directory can contain links; the fallback temp directory is created fresh by the agent.
+                if (!usingFallbackReportDirectory)
+                {
+                    pathValidator?.Invoke(destinationSummaryFile);
+                }
                 Directory.CreateDirectory(Path.GetDirectoryName(destinationSummaryFile));
                 File.Copy(_summaryFileLocation, destinationSummaryFile, true);
 
@@ -262,6 +269,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.CodeCoverage
                 {
                     // File.Copy reads through links, so the source must stay inside the work directory.
                     pathValidator?.Invoke(htmIndexFile);
+                    pathValidator?.Invoke(defaultIndexFile);
                     File.Copy(sourceFileName: htmIndexFile, destFileName: defaultIndexFile);
                 }
                 catch (Exception ex)
@@ -289,8 +297,9 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.CodeCoverage
                     File.Exists(indexHtml) &&
                     File.Exists(nonFrameHtml))
                 {
-                    // File.Copy below reads through links, so check the source before changing anything.
                     pathValidator?.Invoke(nonFrameHtml);
+                    pathValidator?.Invoke(indexHtml);
+                    pathValidator?.Invoke(newIndexHtml);
 
                     // duplicating frame-summary.html to index.html and renaming index.html to newindex.html
                     try

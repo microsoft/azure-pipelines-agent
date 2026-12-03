@@ -1071,8 +1071,10 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
         [InlineData(true, false, false)]
-        [InlineData(false, true, true)]
-        public void CreateContainmentValidator_DependsOnlyOnDirectoryContentKnob(bool pathValidationKnob, bool directoryContentKnob, bool expectValidator)
+        [InlineData(false, true, false)]
+        [InlineData(false, false, false)]
+        [InlineData(true, true, true)]
+        public void CreateContainmentValidator_RequiresBothKnobs(bool pathValidationKnob, bool directoryContentKnob, bool expectValidator)
         {
             using (TestHostContext hc = CreateTestContext())
             using (var ec = new Agent.Worker.ExecutionContext())

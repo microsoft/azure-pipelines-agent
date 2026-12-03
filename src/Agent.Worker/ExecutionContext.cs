@@ -91,7 +91,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
         string ValidateContainerPath(string originalPath, string resolvedPath);
         /// <summary>
         /// Returns a function that resolves a path and throws if it is outside the work directory,
-        /// or null when the current step is not a container step (or EnforceContainerDirectoryContentValidation is off).
+        /// or null when the current step is not a container step (or either EnforceContainerVsoPathValidation or EnforceContainerDirectoryContentValidation is off).
         /// Consumers that walk a directory use it on link entries only.
         /// </summary>
         Func<string, string> CreateContainmentValidator();
@@ -1033,7 +1033,11 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
 
         public Func<string, string> CreateContainmentValidator()
         {
-            if (!(StepTarget() is ContainerInfo) || !AgentKnobs.EnforceContainerDirectoryContentValidation.GetValue(this).AsBoolean())
+            bool isContainerStep = StepTarget() is ContainerInfo;
+            bool directoryContentValidation = AgentKnobs.EnforceContainerDirectoryContentValidation.GetValue(this).AsBoolean();
+            bool vsoPathValidation = AgentKnobs.EnforceContainerVsoPathValidation.GetValue(this).AsBoolean();
+
+            if (!isContainerStep || !directoryContentValidation || !vsoPathValidation)
             {
                 return null;
             }

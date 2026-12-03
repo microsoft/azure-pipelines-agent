@@ -19,6 +19,20 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Build
         /// </summary>
         public static List<string> EnumerateFiles(string root, Func<string, string> validator)
         {
+            return Enumerate(root, validator).ToList();
+        }
+
+        /// <summary>
+        /// Returns the first file under <paramref name="root"/>, or null when there is none. Enumeration is lazy,
+        /// so only the entries up to the first file are visited and validated.
+        /// </summary>
+        public static string FirstFileOrNull(string root, Func<string, string> validator)
+        {
+            return Enumerate(root, validator).FirstOrDefault();
+        }
+
+        private static IEnumerable<string> Enumerate(string root, Func<string, string> validator)
+        {
             var options = new EnumerationOptions
             {
                 RecurseSubdirectories = true,
@@ -51,7 +65,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Build
                 },
             };
 
-            return enumerable.ToList();
+            return enumerable;
         }
 
         private static bool IsLink(ref FileSystemEntry entry)
