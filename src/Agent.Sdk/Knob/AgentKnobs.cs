@@ -979,7 +979,7 @@ namespace Agent.Sdk.Knob
 
         public static readonly Knob ContainerBoundaryTelemetry = new Knob(
             nameof(ContainerBoundaryTelemetry),
-            "If true, Plugin Tasks running on container steps run the container boundary checks and send one telemetry event per task with the result. The task fails only if EnforceContainerBoundary is also true.",
+            "If true, Plugin Tasks running on container steps run the container boundary checks and send one telemetry event per task when a check fails. The task fails only if EnforceContainerBoundary is also true.",
             new PipelineFeatureSource("ContainerBoundaryTelemetry"),
             new BuiltInDefaultKnobSource("false"));
     }

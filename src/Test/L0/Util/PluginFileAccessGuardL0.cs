@@ -405,7 +405,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Util
             string[] expected = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal).ToArray();
             string[] actual = PluginFileAccessGuard.EnumerateFiles(context, root, "*", SearchOption.AllDirectories)
                 .OrderBy(p => p, StringComparer.Ordinal).ToArray();
-            PluginFileAccessGuard.PublishTelemetry(context, "TestTask", taskCompleted: true);
+            PluginFileAccessGuard.PublishTelemetry(context, "TestTask");
 
             Assert.Equal(expected, actual);
             Assert.Contains(Path.Combine(root, "peek", "hostonly.txt"), actual);
@@ -436,7 +436,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Util
 
             Assert.Equal(outsidePath, PluginFileAccessGuard.CheckPath(context, outsidePath, write: true));
             Assert.Equal(readOnlyPath, PluginFileAccessGuard.CheckPath(context, readOnlyPath, write: true));
-            PluginFileAccessGuard.PublishTelemetry(context, "TestTask", taskCompleted: true);
+            PluginFileAccessGuard.PublishTelemetry(context, "TestTask");
 
             Assert.Contains("\"MountCheck\":\"OutsideMounts\"", Assert.Single(GetTelemetryEvents(output)));
         }
@@ -444,14 +444,14 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Util
         [Theory]
         [Trait("Level", "L0")]
         [Trait("Category", "Util")]
-        [InlineData(false, true, "inside", true, "InsideMounts")]
-        [InlineData(false, true, "inside", false, null)]
-        [InlineData(false, true, "readonly", false, "ReadOnlyMount")]
-        [InlineData(true, true, "outside", false, "OutsideMounts")]
-        [InlineData(true, true, "inside", true, "InsideMounts")]
-        [InlineData(true, false, "outside", false, null)]
-        [InlineData(false, false, "outside", true, null)]
-        public void PublishTelemetry_SendsOneEventOnlyWhenTelemetryIsOn(bool enforce, bool telemetry, string target, bool taskCompleted, string expected)
+        [InlineData(false, true, "inside", null)]
+        [InlineData(false, true, "readonly", "ReadOnlyMount")]
+        [InlineData(false, true, "outside", "OutsideMounts")]
+        [InlineData(true, true, "outside", "OutsideMounts")]
+        [InlineData(true, true, "inside", null)]
+        [InlineData(true, false, "outside", null)]
+        [InlineData(false, false, "outside", null)]
+        public void PublishTelemetry_SendsOneEventOnlyForProblemWhenTelemetryIsOn(bool enforce, bool telemetry, string target, string expected)
         {
             var output = new List<string>();
             AgentTaskPluginExecutionContext context = CreateContext(enforce, telemetry, output);
@@ -466,7 +466,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Util
                 Assert.Equal(path, PluginFileAccessGuard.CheckPath(context, path, write: true));
             }
 
-            PluginFileAccessGuard.PublishTelemetry(context, "TestTask", taskCompleted);
+            PluginFileAccessGuard.PublishTelemetry(context, "TestTask");
 
             string[] events = GetTelemetryEvents(output);
             if (expected == null)
@@ -495,7 +495,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Util
             string path = Path.Combine(_outside, "a");
 
             Assert.Equal(path, PluginFileAccessGuard.CheckPath(context, path, write: true));
-            PluginFileAccessGuard.PublishTelemetry(context, "TestTask", taskCompleted: true);
+            PluginFileAccessGuard.PublishTelemetry(context, "TestTask");
 
             Assert.Empty(GetTelemetryEvents(output));
         }

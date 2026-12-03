@@ -340,7 +340,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
 
                 await provider.DownloadMultipleArtifactsAsync(
                     CreateDownloadParameters(mount), new List<BuildArtifact> { CreateArtifact(source) }, CancellationToken.None, context);
-                PluginFileAccessGuard.PublishTelemetry(context, "DownloadBuildArtifactTaskV1_0_0", taskCompleted: true);
+                PluginFileAccessGuard.PublishTelemetry(context, "DownloadBuildArtifactTaskV1_0_0");
 
                 Assert.Equal(content, File.ReadAllBytes(Path.Combine(mount, "drop", "test.txt")));
                 Assert.Contains("\"MountCheck\":\"OutsideMounts\"", Assert.Single(Util.PluginFileAccessGuardL0.GetTelemetryEvents(output)));

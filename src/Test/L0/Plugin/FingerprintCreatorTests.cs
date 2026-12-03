@@ -275,8 +275,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.PipelineCache
 
                 Fingerprint off = FingerprintCreator.EvaluateKeyToFingerprint(offContext, mount, new[] { $"{mount}/**/*.lock" });
                 Fingerprint withTelemetry = FingerprintCreator.EvaluateKeyToFingerprint(telemetryContext, mount, new[] { $"{mount}/**/*.lock" });
-                PluginFileAccessGuard.PublishTelemetry(offContext, "SavePipelineCacheV0", taskCompleted: true);
-                PluginFileAccessGuard.PublishTelemetry(telemetryContext, "SavePipelineCacheV0", taskCompleted: true);
+                PluginFileAccessGuard.PublishTelemetry(offContext, "SavePipelineCacheV0");
+                PluginFileAccessGuard.PublishTelemetry(telemetryContext, "SavePipelineCacheV0");
 
                 Assert.Equal(off.Segments, withTelemetry.Segments);
                 Assert.Contains(offOutput, message => message.Contains("hostonly.lock"));

@@ -236,11 +236,6 @@ namespace Microsoft.VisualStudio.Services.Agent.Util
                 return false;
             }
 
-            if (hasContainer && !Volatile.Read(ref state.Ran))
-            {
-                Volatile.Write(ref state.Ran, true);
-            }
-
             try
             {
                 result = check();
@@ -253,11 +248,10 @@ namespace Microsoft.VisualStudio.Services.Agent.Util
         }
 
         /// <summary>
-        /// With ContainerBoundaryTelemetry on, sends one event for the task: the first failed
-        /// check, or InsideMounts if the task completed and all its checks passed. Sends nothing
-        /// if no check ran on a container step.
+        /// With ContainerBoundaryTelemetry on, sends one event for the task if a check failed,
+        /// with the first failure. Sends nothing if all checks passed.
         /// </summary>
-        public static void PublishTelemetry(AgentTaskPluginExecutionContext context, string task, bool taskCompleted)
+        public static void PublishTelemetry(AgentTaskPluginExecutionContext context, string task)
         {
             try
             {
@@ -266,8 +260,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Util
                     return;
                 }
 
-                string mountCheck = Volatile.Read(ref state.Problem) ??
-                    (taskCompleted && Volatile.Read(ref state.Ran) ? "InsideMounts" : null);
+                string mountCheck = Volatile.Read(ref state.Problem);
                 if (mountCheck == null)
                 {
                     return;
@@ -298,7 +291,6 @@ namespace Microsoft.VisualStudio.Services.Agent.Util
         {
             public CheckMode Mode;
             public bool Telemetry;
-            public bool Ran;
             public string Problem;
 
             public bool Keep(Exception ex)
