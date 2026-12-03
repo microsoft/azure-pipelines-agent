@@ -31,7 +31,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
 {
     public sealed class ArtifactNameValidationL0 : IDisposable
     {
-        private const string KnobVariable = "AZP_AGENT_ENABLE_ARTIFACT_NAME_VALIDATION";
+        private const string KnobVariable = "DistributedTask.Agent.EnableArtifactNameValidation";
         private const string StrictError = "ArtifactNameIsNotValidWithStrictValidation";
         private readonly string target = Path.Combine(TestUtil.GetSrcPath(), "Test", "TestResults", Guid.NewGuid().ToString("N"));
         private readonly ConcurrentQueue<string> output = new ConcurrentQueue<string>();
@@ -209,38 +209,39 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
             Assert.Empty(Errors());
         }
 
-        [Fact]
+        [Theory]
+        [InlineData("..")]
+        [InlineData(" . . ")]
         [Trait("Level", "L0")]
         [Trait("Category", "Plugin")]
-        public async Task OtherDownloadCallersDoNotOptIntoFiltering()
+        public async Task DownloadPipelineArtifactV1RejectsInvalidSingleArtifactNameWhenFlagEnabled(string name)
         {
             var context = Context("true");
-            await new PipelineArtifactServer(null).DownloadAsyncV2(context,
-                new ArtifactDownloadParameters { ProjectId = Guid.NewGuid(), PipelineId = 1 },
-                DownloadOptions.MultiDownload, CancellationToken.None);
-            Assert.Empty(Warnings());
-            Assert.Empty(Errors());
-            Assert.Equal("", context.Variables["DownloadPipelineArtifactResourceTypes"].Value);
+            context.Inputs["buildType"] = "current";
+            context.Inputs["artifactName"] = name;
+            context.Inputs["downloadPath"] = target;
+
+            var error = await Assert.ThrowsAsync<ArgumentException>(() =>
+                new DownloadPipelineArtifactTaskV1_1_0().RunAsync(context, CancellationToken.None));
+
+            Assert.Equal(StringUtil.Loc(StrictError, name), error.Message);
+            Assert.False(Directory.Exists(target));
+            client.VerifyNoOtherCalls();
         }
 
-        [Fact]
+        [Theory]
+        [InlineData("false", 0)]
+        [InlineData("true", 1)]
         [Trait("Level", "L0")]
         [Trait("Category", "Plugin")]
-        public async Task InheritedEnvironmentEnablesFilteringAndRuntimeFalseOverrides()
+        public async Task ArtifactNameFilteringFollowsFlagForOtherCallers(string flag, int errors)
         {
-            var context = Context();
-            bool enabled = StringUtil.ConvertToBoolean(Environment.GetEnvironmentVariable("AZP_AGENT_ENABLE_ARTIFACT_NAME_VALIDATION"));
-            var plugin = new DownloadPipelineArtifactTaskV2_0_0();
-            await plugin.RunAsync(context, CancellationToken.None);
-            Assert.Equal(enabled ? 1 : 0, Errors().Count);
-            Assert.Equal(enabled ? 1 : 0, FailureCommands());
-
-            context.Variables[KnobVariable] = "false";
-            output.Clear();
-            await plugin.RunAsync(context, CancellationToken.None);
+            var context = Context(flag);
+            var parameters = new ArtifactDownloadParameters { ProjectId = Guid.NewGuid(), PipelineId = 1 };
+            await new PipelineArtifactServer(null).DownloadAsyncV2(context, parameters, DownloadOptions.MultiDownload, CancellationToken.None);
             Assert.Empty(Warnings());
-            Assert.Empty(Errors());
-            Assert.Equal(0, FailureCommands());
+            Assert.Equal(errors, Errors().Count);
+            Assert.Equal("", context.Variables["DownloadPipelineArtifactResourceTypes"].Value);
         }
 
         [Fact]
@@ -287,7 +288,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
         [Trait("Category", "Plugin")]
         public async Task DownloadBuildArtifactsAllUsesFlagForBothBuildTypes(string buildType, string flag)
         {
-            bool enabled = flag == null ? StringUtil.ConvertToBoolean(Environment.GetEnvironmentVariable(KnobVariable)) : flag == "true";
+            bool enabled = flag == "true";
             var context = DownloadBuildContext("specific", flag, buildType: buildType);
             if (enabled)
             {
