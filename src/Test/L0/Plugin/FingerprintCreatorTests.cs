@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -181,6 +182,107 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.PipelineCache
 
                 Assert.Equal(1, f.Segments.Length);
                 Assert.Equal($"hello", f.Segments[0]);
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public void Fingerprint_NumbersSortNumerically()
+        {
+            long[] numbers = { long.MaxValue, 100, -9, long.MinValue, 0, -100, 9, -1, 10, -10, 1, long.MinValue + 1, long.MaxValue - 1 };
+            using (var hostContext = new TestHostContext(this))
+            {
+                var context = new AgentTaskPluginExecutionContext(hostContext.GetTrace());
+                string[] segments = numbers.Select(n => n.ToString("+0;-0", CultureInfo.InvariantCulture)).ToArray();
+                Fingerprint f = FingerprintCreator.EvaluateKeyToFingerprint(context, directory, segments);
+
+                Assert.Equal(
+                    numbers.OrderBy(n => n),
+                    f.Segments.Zip(numbers, (segment, number) => new { segment, number })
+                        .OrderBy(pair => pair.segment, StringComparer.Ordinal)
+                        .Select(pair => pair.number));
+            }
+        }
+
+        [Theory]
+        [InlineData("-9223372036854775808", "00000000000000000000")]
+        [InlineData("-100", "09223372036854775708")]
+        [InlineData("-1", "09223372036854775807")]
+        [InlineData("-0", "09223372036854775808")]
+        [InlineData("+0", "09223372036854775808")]
+        [InlineData("+0001", "09223372036854775809")]
+        [InlineData("+9223372036854775807", "18446744073709551615")]
+        [InlineData("0", "0")]
+        [InlineData("123", "123")]
+        [InlineData("09223372036854775808", "09223372036854775808")]
+        [InlineData("4294967295", "4294967295")]
+        [InlineData("9223372036854775807", "9223372036854775807")]
+        [InlineData("- 1", "- 1")]
+        [InlineData("+-1", "+-1")]
+        [InlineData("-", "-")]
+        [InlineData("+9223372036854775808", "+9223372036854775808")]
+        [InlineData("-9223372036854775809", "-9223372036854775809")]
+        [InlineData("\"123\"", "\"123\"")]
+        [InlineData("\"-123\"", "\"-123\"")]
+        [InlineData("build-123", "build-123")]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public void Fingerprint_NumericSegments(string segment, string expected)
+        {
+            using (var hostContext = new TestHostContext(this))
+            {
+                var context = new AgentTaskPluginExecutionContext(hostContext.GetTrace());
+                Fingerprint f = FingerprintCreator.EvaluateKeyToFingerprint(context, directory, new[] { segment });
+
+                Assert.Equal(new[] { expected }, f.Segments);
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public void Fingerprint_NumericSegmentsAreCultureInvariant()
+        {
+            CultureInfo originalCulture = CultureInfo.CurrentCulture;
+            try
+            {
+                var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+                culture.NumberFormat.NegativeSign = "~";
+                CultureInfo.CurrentCulture = culture;
+                using (var hostContext = new TestHostContext(this))
+                {
+                    var context = new AgentTaskPluginExecutionContext(hostContext.GetTrace());
+                    Fingerprint f = FingerprintCreator.EvaluateKeyToFingerprint(context, directory, new[] { "-1", "~1" });
+
+                    Assert.Equal(new[] { "09223372036854775807", "~1" }, f.Segments);
+                }
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = originalCulture;
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public void Fingerprint_NegativeBuildIdsSelectMostRecentThousand()
+        {
+            using (var hostContext = new TestHostContext(this))
+            {
+                var context = new AgentTaskPluginExecutionContext(hostContext.GetTrace());
+                int[] buildIds = Enumerable.Range(1, 2000).ToArray();
+                Fingerprint f = FingerprintCreator.EvaluateKeyToFingerprint(
+                    context, directory, buildIds.Select(id => (-id).ToString(CultureInfo.InvariantCulture)).ToArray());
+
+                int[] selectedBuildIds = f.Segments.Zip(buildIds, (segment, id) => new { segment, id })
+                    .OrderBy(pair => pair.segment, StringComparer.Ordinal)
+                    .Take(1000)
+                    .Select(pair => pair.id)
+                    .ToArray();
+
+                Assert.Equal(Enumerable.Range(1001, 1000).Reverse(), selectedBuildIds);
             }
         }
 

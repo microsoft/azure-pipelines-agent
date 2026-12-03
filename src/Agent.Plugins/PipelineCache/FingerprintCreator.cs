@@ -7,6 +7,7 @@ using Microsoft.VisualStudio.Services.PipelineCache.WebApi;
 using Minimatch;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -138,7 +139,8 @@ namespace Agent.Plugins.PipelineCache
         {
             String = 0,
             FilePath = 1,
-            FilePattern = 2
+            FilePattern = 2,
+            Number = 3
         }
 
         // Given a globby path, figure out where to start enumerating.
@@ -178,6 +180,21 @@ namespace Agent.Plugins.PipelineCache
             }
         }
 
+        internal static bool TryCanonicalizeSignedNumber(string keySegment, out string canonicalSegment)
+        {
+            canonicalSegment = null;
+            if ((keySegment.First() != '+' && keySegment.First() != '-') ||
+                !long.TryParse(keySegment, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long number))
+            {
+                return false;
+            }
+
+            // Decimal arithmetic avoids overflow when shifting the full Int64 range to nonnegative values.
+            decimal sortableNumber = (decimal)number - long.MinValue;
+            canonicalSegment = sortableNumber.ToString(CultureInfo.InvariantCulture).PadLeft(20, '0');
+            return true;
+        }
+
         internal static void CheckKeySegment(string keySegment)
         {
             if (keySegment.Equals("*", StringComparison.Ordinal))
@@ -198,6 +215,15 @@ namespace Agent.Plugins.PipelineCache
             }
         }
 
+        /// <summary>
+        /// Resolves key segments, hashing file matches and canonicalizing explicitly signed Int64 values
+        /// (for example, -123 or +123) so their ordinal string order matches their numeric order.
+        /// </summary>
+        /// <remarks>
+        /// Unsigned segments such as $(Build.Id) are left unchanged.
+        /// Signed values are shifted into the unsigned range and padded to 20 decimal digits.
+        /// Use -$(Build.Id) as a segment to order newer builds first in prefix lookups.
+        /// </remarks>
         public static Fingerprint EvaluateKeyToFingerprint(
             AgentTaskPluginExecutionContext context,
             string filePathRoot,
@@ -234,6 +260,10 @@ namespace Agent.Plugins.PipelineCache
                 {
                     context.OutputExternal($" - {formattedSegment} [string]");
                 }
+                else if (type == KeySegmentType.Number)
+                {
+                    context.OutputExternal($" - {formattedSegment} [number] --> {details}");
+                }
                 else
                 {
                     var matches = (details as MatchedFile[]) ?? new MatchedFile[0];
@@ -262,8 +292,16 @@ namespace Agent.Plugins.PipelineCache
             {
                 if (!IsPathyKeySegment(keySegment))
                 {
-                    LogKeySegment(keySegment, KeySegmentType.String, null);
-                    resolvedSegments.Add(keySegment);
+                    if (TryCanonicalizeSignedNumber(keySegment, out string canonicalSegment))
+                    {
+                        LogKeySegment(keySegment, KeySegmentType.Number, canonicalSegment);
+                        resolvedSegments.Add(canonicalSegment);
+                    }
+                    else
+                    {
+                        LogKeySegment(keySegment, KeySegmentType.String, null);
+                        resolvedSegments.Add(keySegment);
+                    }
                 }
                 else
                 {
