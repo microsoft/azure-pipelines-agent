@@ -182,7 +182,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Build
                 // if localPath is not a file or folder on disk
                 throw new FileNotFoundException(StringUtil.Loc("PathDoesNotExist", localPath));
             }
-            else if (Directory.Exists(fullPath) && IsDirectoryWithoutFiles(fullPath, pathValidator))
+            else if (Directory.Exists(fullPath) && IsDirectoryEmpty(fullPath, pathValidator))
             {
                 // if localPath is a folder but the folder contains nothing
                 context.Warning(StringUtil.Loc("DirectoryIsEmptyForArtifact", fullPath, artifactName));
@@ -208,7 +208,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Build
             context.AsyncCommands.Add(commandContext);
         }
 
-        private static bool IsDirectoryWithoutFiles(string directory, Func<string, string> pathValidator)
+        private static bool IsDirectoryEmpty(string directory, Func<string, string> pathValidator)
         {
             return pathValidator == null
                 ? Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).FirstOrDefault() == null
