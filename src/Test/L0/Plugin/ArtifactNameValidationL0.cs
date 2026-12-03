@@ -209,17 +209,38 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
             Assert.Empty(Errors());
         }
 
-        [Fact]
+        [Theory]
+        [InlineData("..")]
+        [InlineData(" . . ")]
         [Trait("Level", "L0")]
         [Trait("Category", "Plugin")]
-        public async Task OtherDownloadCallersDoNotOptIntoFiltering()
+        public async Task DownloadPipelineArtifactV1RejectsInvalidSingleArtifactNameWhenFlagEnabled(string name)
         {
             var context = Context("true");
-            await new PipelineArtifactServer(null).DownloadAsyncV2(context,
-                new ArtifactDownloadParameters { ProjectId = Guid.NewGuid(), PipelineId = 1 },
-                DownloadOptions.MultiDownload, CancellationToken.None);
+            context.Inputs["buildType"] = "current";
+            context.Inputs["artifactName"] = name;
+            context.Inputs["downloadPath"] = target;
+
+            var error = await Assert.ThrowsAsync<ArgumentException>(() =>
+                new DownloadPipelineArtifactTaskV1_1_0().RunAsync(context, CancellationToken.None));
+
+            Assert.Equal(StringUtil.Loc(StrictError, name), error.Message);
+            Assert.False(Directory.Exists(target));
+            client.VerifyNoOtherCalls();
+        }
+
+        [Theory]
+        [InlineData("false", 0)]
+        [InlineData("true", 1)]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public async Task ArtifactNameFilteringFollowsFlagForOtherCallers(string flag, int errors)
+        {
+            var context = Context(flag);
+            var parameters = new ArtifactDownloadParameters { ProjectId = Guid.NewGuid(), PipelineId = 1 };
+            await new PipelineArtifactServer(null).DownloadAsyncV2(context, parameters, DownloadOptions.MultiDownload, CancellationToken.None);
             Assert.Empty(Warnings());
-            Assert.Empty(Errors());
+            Assert.Equal(errors, Errors().Count);
             Assert.Equal("", context.Variables["DownloadPipelineArtifactResourceTypes"].Value);
         }
 
