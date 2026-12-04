@@ -195,7 +195,7 @@ namespace Agent.Sdk.Knob
 
         public static readonly Knob UseNode20_1 = new Knob(
             nameof(UseNode20_1),
-            "Forces Node 20 for Node-based tasks unless the EOL policy requires Node 24",
+            "Selects Node 20 for Node-based tasks unless Node 24 is selected first or the EOL policy requires Node 24",
             new RuntimeKnobSource("AGENT_USE_NODE20_1"),
             new EnvironmentKnobSource("AGENT_USE_NODE20_1"),
             new BuiltInDefaultKnobSource("false"));
