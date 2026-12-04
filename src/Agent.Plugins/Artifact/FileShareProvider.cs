@@ -7,6 +7,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Threading.Tasks.Dataflow;
@@ -37,6 +39,8 @@ namespace Agent.Plugins
 
         // Default stream buffer size set in the existing file share implementation https://github.com/microsoft/azure-pipelines-agent/blob/ffb3a9b3e2eb5a1f34a0f45d0f2b8639740d37d3/src/Agent.Worker/Release/Artifacts/FileShareArtifact.cs#L154
         private const int DefaultStreamBufferSize = 8192;
+
+        private static readonly Lazy<HashSet<IPAddress>> s_thisMachineAddresses = new Lazy<HashSet<IPAddress>>(GetThisMachineAddresses);
 
         public FileShareProvider(AgentTaskPluginExecutionContext context, VssConnection connection, IAppTraceSource tracer, IDedupManifestArtifactClientFactory factory)
         {
@@ -217,8 +221,13 @@ namespace Agent.Plugins
 
             var artifactName = new DirectoryInfo(sourcePath).Name;
 
-            List<FileInfo> files =
-                new DirectoryInfo(sourcePath).EnumerateFiles("*", SearchOption.AllDirectories).ToList<FileInfo>();
+            bool checkSource = context.Container != null
+                && PluginFileAccessGuard.TryCheck(context, () => !IsRemoteShare(sourcePath), out bool isLocalSource)
+                && isLocalSource;
+
+            List<FileInfo> files = (checkSource
+                ? PluginFileAccessGuard.EnumerateFileInfos(context, sourcePath, "*", SearchOption.AllDirectories)
+                : new DirectoryInfo(sourcePath).EnumerateFiles("*", SearchOption.AllDirectories)).ToList();
 
             ArtifactItemFilters filters = new ArtifactItemFilters(connection, tracer);
 
@@ -276,8 +285,13 @@ namespace Agent.Plugins
                     {
                         string tempPath = Path.Combine(destPath, Path.GetRelativePath(sourcePath, file.FullName));
                         context.OutputExternal(StringUtil.Loc("CopyFileToDestination", file, tempPath));
-                        FileInfo tempFile = new System.IO.FileInfo(tempPath);
-                        using (StreamReader fileReader = GetFileReader(file.FullName))
+                        // Also covers the folder created for this file.
+                        string writePath = PluginFileAccessGuard.CheckPath(context, tempPath, write: true);
+                        FileInfo tempFile = new System.IO.FileInfo(writePath);
+                        string readPath = checkSource
+                            ? PluginFileAccessGuard.CheckPath(context, file.FullName, write: false)
+                            : file.FullName;
+                        using (StreamReader fileReader = GetFileReader(readPath))
                         {
                             await WriteStreamToFile(
                                 fileReader.BaseStream,
@@ -337,6 +351,115 @@ namespace Agent.Plugins
         {
             ArgUtil.NotNullOrEmpty(path, nameof(path));
             return Path.GetFullPath(path);
+        }
+
+        /// <summary>
+        /// True for a Windows share on another machine, such as \\server\share. Paths that lead
+        /// back to this machine, like \\localhost\c$, \\?\C:\ or this machine's own name, are local.
+        /// On Linux and macOS a share is mounted as a normal folder, so it's always local here.
+        /// </summary>
+        internal static bool IsRemoteShare(string path)
+        {
+            if (!PlatformUtil.RunningOnWindows || string.IsNullOrEmpty(path))
+            {
+                return false;
+            }
+
+            string normalized = path.Replace('/', '\\');
+            string rest;
+            if (normalized.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ||
+                normalized.StartsWith(@"\\.\UNC\", StringComparison.OrdinalIgnoreCase))
+            {
+                rest = normalized.Substring(@"\\?\UNC\".Length);
+            }
+            else if (normalized.StartsWith(@"\\?\", StringComparison.Ordinal) ||
+                normalized.StartsWith(@"\\.\", StringComparison.Ordinal))
+            {
+                return false;
+            }
+            else if (normalized.StartsWith(@"\\", StringComparison.Ordinal))
+            {
+                rest = normalized.Substring(2);
+            }
+            else
+            {
+                return false;
+            }
+
+            int end = rest.IndexOf('\\');
+            return !IsThisMachine(end < 0 ? rest : rest.Substring(0, end));
+        }
+
+        private static bool IsThisMachine(string server)
+        {
+            // WebDAV form, like server@SSL@8443.
+            int at = server.IndexOf('@');
+            if (at >= 0)
+            {
+                server = server.Substring(0, at);
+            }
+
+            if (server.Length == 0 || server == "." || server == "?" ||
+                server.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+                server.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            const string Ipv6LiteralSuffix = ".ipv6-literal.net";
+            string address = server.EndsWith(Ipv6LiteralSuffix, StringComparison.OrdinalIgnoreCase)
+                ? server.Substring(0, server.Length - Ipv6LiteralSuffix.Length).Replace('-', ':').Replace('s', '%')
+                : server;
+
+            IPAddress[] addresses;
+            if (IPAddress.TryParse(address, out IPAddress parsed))
+            {
+                addresses = new[] { parsed };
+            }
+            else
+            {
+                try
+                {
+                    if (server.Equals(Dns.GetHostName(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+
+                    addresses = Dns.GetHostAddresses(server);
+                }
+                catch (Exception)
+                {
+                    // The name can't be resolved, so it can't lead back to this machine.
+                    return false;
+                }
+            }
+
+            return addresses.Select(Normalize).Any(ip =>
+                IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any) || s_thisMachineAddresses.Value.Contains(ip));
+        }
+
+        private static HashSet<IPAddress> GetThisMachineAddresses()
+        {
+            IEnumerable<IPAddress> addresses;
+            try
+            {
+                // Every address this machine can use as a source address, and much faster than
+                // listing the network adapters.
+                addresses = Dns.GetHostAddresses(Dns.GetHostName());
+            }
+            catch (Exception)
+            {
+                addresses = NetworkInterface.GetAllNetworkInterfaces()
+                    .SelectMany(networkInterface => networkInterface.GetIPProperties().UnicastAddresses)
+                    .Select(unicast => unicast.Address);
+            }
+
+            return new HashSet<IPAddress>(addresses.Select(Normalize));
+        }
+
+        private static IPAddress Normalize(IPAddress address)
+        {
+            return address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
         }
     }
 }

@@ -195,7 +195,7 @@ namespace Agent.Sdk.Knob
 
         public static readonly Knob UseNode20_1 = new Knob(
             nameof(UseNode20_1),
-            "Forces Node 20 for Node-based tasks unless the EOL policy requires Node 24",
+            "Selects Node 20 for Node-based tasks unless Node 24 is selected first or the EOL policy requires Node 24",
             new RuntimeKnobSource("AGENT_USE_NODE20_1"),
             new EnvironmentKnobSource("AGENT_USE_NODE20_1"),
             new BuiltInDefaultKnobSource("false"));
@@ -968,12 +968,32 @@ namespace Agent.Sdk.Knob
             new EnvironmentKnobSource("AGENT_ENFORCE_CONTAINER_VSO_PATH_VALIDATION"),
             new BuiltInDefaultKnobSource("false"));
 
+        public static readonly Knob EnforceContainerDirectoryContentValidation = new Knob(
+            nameof(EnforceContainerDirectoryContentValidation),
+            "If true, directories uploaded or published by VSO commands from container steps (artifact.upload, codecoverage.publish) are checked for symbolic links and junctions that resolve outside the agent work directory.",
+            new PipelineFeatureSource("EnforceContainerDirectoryContentValidation"),
+            new RuntimeKnobSource("AGENT_ENFORCE_CONTAINER_DIRECTORY_CONTENT_VALIDATION"),
+            new EnvironmentKnobSource("AGENT_ENFORCE_CONTAINER_DIRECTORY_CONTENT_VALIDATION"),
+            new BuiltInDefaultKnobSource("false"));
+
         public static readonly Knob EnablePluginExternalOutputFiltering = new Knob(
             nameof(EnablePluginExternalOutputFiltering),
             "Filters VSO logging commands from external output emitted by agent plugin tasks.",
             new PipelineFeatureSource("EnablePluginExternalOutputFiltering"),
             new RuntimeKnobSource("AZP_AGENT_ENABLE_PLUGIN_EXTERNAL_OUTPUT_FILTERING"),
             new EnvironmentKnobSource("AZP_AGENT_ENABLE_PLUGIN_EXTERNAL_OUTPUT_FILTERING"),
+            new BuiltInDefaultKnobSource("false"));
+
+        public static readonly Knob EnforceContainerBoundary = new Knob(
+            nameof(EnforceContainerBoundary),
+            "If true, fail the task instead of proceeding when a path used by Plugin Tasks running on container steps resolves outside the container's allowed mounts.",
+            new PipelineFeatureSource("EnforceContainerBoundary"),
+            new BuiltInDefaultKnobSource("false"));
+
+        public static readonly Knob ContainerBoundaryTelemetry = new Knob(
+            nameof(ContainerBoundaryTelemetry),
+            "If true, Plugin Tasks running on container steps run the container boundary checks and send one telemetry event per task when a check fails. The task fails only if EnforceContainerBoundary is also true.",
+            new PipelineFeatureSource("ContainerBoundaryTelemetry"),
             new BuiltInDefaultKnobSource("false"));
     }
 }
