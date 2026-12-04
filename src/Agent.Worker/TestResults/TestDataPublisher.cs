@@ -12,7 +12,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.Services.Agent.Worker.TestResults.Utils;
 using ITestResultsServer = Microsoft.VisualStudio.Services.Agent.Worker.LegacyTestResults.ITestResultsServer;
-using Microsoft.IdentityModel.Tokens;
 
 namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults
 {
@@ -141,7 +140,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults
                 {
                     var testRunData = testDataProvider.GetTestRunData();
 
-                    if (!testCaseResults.IsNullOrEmpty())
+                    if (testCaseResults?.Length > 0)
                     {
                         //Dictionary because FQN to Test Case Results is 1 to many
                         Dictionary<string, List<TestCaseResult>> testResultByFQN = new();

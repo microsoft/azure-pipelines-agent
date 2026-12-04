@@ -6,7 +6,6 @@ using Microsoft.TeamFoundation.DistributedTask.WebApi;
 using Microsoft.VisualStudio.Services.Agent.Util;
 using Microsoft.VisualStudio.Services.Agent.Worker.Release.Artifacts.Definition;
 using Microsoft.VisualStudio.Services.ReleaseManagement.WebApi.Contracts;
-using Microsoft.VisualStudio.Services.ServiceEndpoints.Common;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
@@ -28,21 +27,20 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Release.Artifacts
             ArgUtil.NotNull(executionContext, nameof(executionContext));
             ArgUtil.NotNull(artifactDefinition, nameof(artifactDefinition));
 
-            EnsureVersionBelongsToLinkedDefinition(artifactDefinition);
-            IRsaProvider rsaProvider = new AsnRsaProvider();
+            EnsureVersionBelongsToLinkedDefinition(executionContext, artifactDefinition);
 
             var customArtifactDetails = artifactDefinition.Details as CustomArtifactDetails;
             if (customArtifactDetails != null)
             {
-                IEnumerable<string> artifactDetails = new EndpointProxy().QueryEndpoint(
+                IEnumerable<string> artifactDetails = CustomArtifactEndpoint.Query(
+                    HostContext,
                     ToServiceEndpoint(customArtifactDetails.Endpoint),
                     customArtifactDetails.ArtifactsUrl,
-                    null,
                     customArtifactDetails.ResultSelector,
                     customArtifactDetails.ResultTemplate,
                     customArtifactDetails.AuthorizationHeaders?.Select(header => ToAuthorizationHeader(header)).ToList(),
                     customArtifactDetails.ArtifactVariables,
-                    rsaProvider);
+                    executionContext.Warning);
 
                 var artifactDownloadDetailList = new List<CustomArtifactDownloadDetails>();
                 artifactDetails.ToList().ForEach(x => artifactDownloadDetailList.Add(JToken.Parse(x).ToObject<CustomArtifactDownloadDetails>()));
@@ -123,12 +121,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Release.Artifacts
             {
                 try
                 {
-                    IEndpointAuthorizer authorizer = SchemeBasedAuthorizerFactory.GetEndpointAuthorizer(
-                        ToServiceEndpoint(customArtifactDetails.Endpoint),
-                        customArtifactDetails.AuthorizationHeaders?.Select(header => ToAuthorizationHeader(header)).ToList(),
-                        new AsnRsaProvider());
-
-                    using (HttpWebResponse webResponse = GetWebResponse(executionContext, artifact.DownloadUrl, authorizer))
+                    using (HttpWebResponse webResponse = GetWebResponse(executionContext, artifact.DownloadUrl, customArtifactDetails))
                     {
                         var zipStreamDownloader = HostContext.GetService<IZipStreamDownloader>();
                         await zipStreamDownloader.DownloadFromStream(
@@ -170,7 +163,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Release.Artifacts
             return streamType;
         }
 
-        private static HttpWebResponse GetWebResponse(IExecutionContext executionContext, string url, IEndpointAuthorizer authorizer)
+        private static HttpWebResponse GetWebResponse(IExecutionContext executionContext, string url, CustomArtifactDetails details)
         {
 #pragma warning disable SYSLIB0014
             var request = WebRequest.Create(url) as HttpWebRequest;
@@ -182,33 +175,32 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Release.Artifacts
                 throw new InvalidOperationException(errorMessage);
             }
 
-            if (!authorizer.TryAuthorizeRequest(request, null))
-            {
-                string authError = StringUtil.Loc("RMErrorDuringArtifactDownload", $"Authorization failed for URL: {url}");
-                executionContext.Output(authError);
-                throw new InvalidOperationException(authError);
-            }
+            CustomArtifactEndpoint.AuthorizeRequest(
+                request,
+                ToServiceEndpoint(details.Endpoint),
+                details.AuthorizationHeaders?.Select(header => ToAuthorizationHeader(header)).ToList(),
+                executionContext.Warning);
 
             var webResponse = request.GetResponseAsync().Result as HttpWebResponse;
             return webResponse;
         }
 
-        private void EnsureVersionBelongsToLinkedDefinition(ArtifactDefinition artifactDefinition)
+        private void EnsureVersionBelongsToLinkedDefinition(IExecutionContext executionContext, ArtifactDefinition artifactDefinition)
         {
             var customArtifactDetails = artifactDefinition.Details as CustomArtifactDetails;
             if (customArtifactDetails != null && !string.IsNullOrEmpty(customArtifactDetails.VersionsUrl))
             {
                 // Query for all artifact versions for given artifact source id, these parameters are contained in customArtifactDetails.ArtifactVariables
                 var versionBelongsToDefinition = false;
-                IEnumerable<string> versions = new EndpointProxy().QueryEndpoint(
+                IEnumerable<string> versions = CustomArtifactEndpoint.Query(
+                    HostContext,
                     ToServiceEndpoint(customArtifactDetails.Endpoint),
                     customArtifactDetails.VersionsUrl,
-                    null,
                     customArtifactDetails.VersionsResultSelector,
                     customArtifactDetails.VersionsResultTemplate,
                     customArtifactDetails.AuthorizationHeaders?.Select(header => ToAuthorizationHeader(header)).ToList(),
                     customArtifactDetails.ArtifactVariables,
-                    new AsnRsaProvider());
+                    executionContext.Warning);
 
                 foreach (var version in versions)
                 {
@@ -228,7 +220,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Release.Artifacts
             }
         }
 
-        private ServiceEndpointContracts.ServiceEndpoint ToServiceEndpoint(ServiceEndpoint legacyServiceEndpoint)
+        private static ServiceEndpointContracts.ServiceEndpoint ToServiceEndpoint(ServiceEndpoint legacyServiceEndpoint)
         {
             if (legacyServiceEndpoint == null)
             {

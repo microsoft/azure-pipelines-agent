@@ -1,5 +1,4 @@
-﻿using Microsoft.IdentityModel.Tokens;
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Runtime.Versioning;
@@ -11,7 +10,7 @@ namespace Agent.Sdk.Util
         [SupportedOSPlatform("windows")]
         public static bool ContainsPowershellCoreLocations(string psModulePath)
         {
-            if (psModulePath.IsNullOrEmpty())
+            if (string.IsNullOrEmpty(psModulePath))
             {
                 return false;
             }
