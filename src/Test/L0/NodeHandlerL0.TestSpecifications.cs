@@ -544,13 +544,14 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
             
             new TestScenario(
                 name: "Node24_WithUseNode20Knob",
-                description: "Explicit global Node20 pin overrides the default Node24 selection",
+                description: "Node24 handler takes priority over the Node20 override in enhanced selection",
                 handlerData: typeof(Node24HandlerData),
                 knobs: new() 
                 { 
                     ["AGENT_USE_NODE20_1"] = "true"
                 },
-                expectedNode: "node20_1"
+                legacyExpectedNode: "node20_1",
+                strategyExpectedNode: "node24"
             ),
             
             new TestScenario(
