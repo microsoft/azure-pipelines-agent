@@ -4,11 +4,14 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Agent.Plugins;
 using Agent.Sdk;
+using Microsoft.TeamFoundation.DistributedTask.WebApi;
 using Microsoft.VisualStudio.Services.FileContainer;
 using Minimatch;
 using Xunit;
@@ -205,6 +208,49 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
         [Trait("Level", "L0")]
         [Trait("Category", "Plugin")]
         [Trait("SkipOn", "windows")]
+        public void ValidateSymbolicLinks_RejectsChainedRelativeSymlinkClimbAboveRoot()
+        {
+            if (PlatformUtil.RunningOnWindows)
+            {
+                return;
+            }
+
+            using (var fixture = new TarValidatorFixture())
+            {
+                fixture.CreateDirectory(Path.Combine("x", "y", "z"));
+                fixture.CreateRawSymlink("s", ".");
+                fixture.CreateRawSymlink("l", Path.Combine("s", "s", "s", "x", "y", "z", "..", "..", "..", "..", "..", ".."));
+
+                Assert.Throws<Exception>(
+                    () => FileContainerProvider.ValidateSymbolicLinks(fixture.Root, fixture.Root));
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        [Trait("SkipOn", "windows")]
+        public void ValidateSymbolicLinks_RejectsSymlinkLoop()
+        {
+            if (PlatformUtil.RunningOnWindows)
+            {
+                return;
+            }
+
+            using (var fixture = new TarValidatorFixture())
+            {
+                fixture.CreateRawSymlink("loopA", "loopB");
+                fixture.CreateRawSymlink("loopB", "loopA");
+
+                Assert.Throws<Exception>(
+                    () => FileContainerProvider.ValidateSymbolicLinks(fixture.Root, fixture.Root));
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        [Trait("SkipOn", "windows")]
         public void ValidateSymbolicLinks_AllowsTreeWithNoSymlinksAtAll()
         {
             if (PlatformUtil.RunningOnWindows)
@@ -218,6 +264,102 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
                 File.WriteAllText(Path.Combine(nested, "file.txt"), "plain");
 
                 FileContainerProvider.ValidateSymbolicLinks(fixture.Root, fixture.Root);
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        [Trait("SkipOn", "windows")]
+        public void ExtractTarsIfPresent_RejectsAndCleansUpOnSymlinkEscape()
+        {
+            if (PlatformUtil.RunningOnWindows)
+            {
+                return;
+            }
+
+            using (TestHostContext hostContext = new TestHostContext(this))
+            using (var fixture = new ExtractTarsFixture())
+            {
+                AgentTaskPluginExecutionContext context = new AgentTaskPluginExecutionContext(hostContext.GetTrace());
+                context.Variables["DistributedTask.Agent.EnableTarSymlinkValidation"] = new VariableValue("true");
+
+                string tarArtifactPath = fixture.CreateTarWithOutsideSymlink();
+                var provider = new FileContainerProvider(null, context.CreateArtifactsTracer());
+
+                Assert.Throws<Exception>(() =>
+                    provider.ExtractTarsIfPresent(
+                        context,
+                        new[] { tarArtifactPath },
+                        fixture.RootPath,
+                        fixture.ExtractedTarsTempPath,
+                        CancellationToken.None));
+
+                Assert.False(File.Exists(tarArtifactPath));
+                Assert.False(Directory.Exists(fixture.ExpectedExtractedFilesDir));
+            }
+        }
+
+        private sealed class ExtractTarsFixture : IDisposable
+        {
+            public string RootPath { get; }
+            public string ExtractedTarsTempPath { get; }
+            public string ExpectedExtractedFilesDir => $"{ExtractedTarsTempPath}/ArtifactForTest";
+
+            private readonly string _outsideRoot;
+
+            public ExtractTarsFixture()
+            {
+                string baseDir = Path.GetTempPath().Replace('\\', '/').TrimEnd('/');
+                string id = Guid.NewGuid().ToString("N");
+                RootPath = $"{baseDir}/fcp-extract-l0-{id}";
+                ExtractedTarsTempPath = $"{baseDir}/fcp-extract-l0-{id}-temp";
+                _outsideRoot = $"{baseDir}/fcp-extract-l0-{id}-outside";
+
+                Directory.CreateDirectory(RootPath);
+                Directory.CreateDirectory(ExtractedTarsTempPath);
+                Directory.CreateDirectory(_outsideRoot);
+            }
+
+            public string CreateTarWithOutsideSymlink()
+            {
+                string artifactDir = $"{RootPath}/ArtifactForTest";
+                Directory.CreateDirectory(artifactDir);
+
+                string stagingDir = $"{_outsideRoot}/staging";
+                Directory.CreateDirectory(stagingDir);
+                Directory.CreateSymbolicLink($"{stagingDir}/evil", _outsideRoot);
+
+                string tarPath = $"{artifactDir}/bad.tar";
+                RunTar(tarPath, stagingDir);
+                return tarPath;
+            }
+
+            private static void RunTar(string tarPath, string sourceDir)
+            {
+                var psi = new ProcessStartInfo("tar")
+                {
+                    UseShellExecute = false,
+                    RedirectStandardError = true,
+                    WorkingDirectory = sourceDir,
+                };
+                psi.ArgumentList.Add("cf");
+                psi.ArgumentList.Add(tarPath);
+                psi.ArgumentList.Add(".");
+
+                Process process = Process.Start(psi);
+                process.WaitForExit();
+                if (process.ExitCode != 0)
+                {
+                    throw new Exception("tar create failed: " + process.StandardError.ReadToEnd());
+                }
+            }
+
+            public void Dispose()
+            {
+                try { Directory.Delete(RootPath, recursive: true); } catch { }
+                try { Directory.Delete(ExtractedTarsTempPath, recursive: true); } catch { }
+                try { Directory.Delete(_outsideRoot, recursive: true); } catch { }
             }
         }
 
@@ -264,6 +406,11 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
             public void CreateFileSymlink(string relativeLinkPath, string target)
             {
                 File.CreateSymbolicLink(Path.Combine(Root, relativeLinkPath), target);
+            }
+
+            public void CreateRawSymlink(string relativeLinkPath, string rawTarget)
+            {
+                Directory.CreateSymbolicLink(Path.Combine(Root, relativeLinkPath), rawTarget);
             }
 
             public void Dispose()
