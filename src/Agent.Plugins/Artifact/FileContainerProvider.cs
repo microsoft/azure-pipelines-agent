@@ -458,9 +458,11 @@ namespace Agent.Plugins
 
         // Checks all specified artifact paths, searches for files ending with '.tar'.
         // If any files were found, extracts them to extractedTarsTempPath and moves to rootPath/extracted_tars.
-        private void ExtractTarsIfPresent(AgentTaskPluginExecutionContext context, IEnumerable<string> fileArtifactPaths, string rootPath, string extractedTarsTempPath, CancellationToken cancellationToken)
+        internal void ExtractTarsIfPresent(AgentTaskPluginExecutionContext context, IEnumerable<string> fileArtifactPaths, string rootPath, string extractedTarsTempPath, CancellationToken cancellationToken)
         {
             tracer.Info(StringUtil.Loc("TarSearchStart"));
+
+            bool enableTarSymlinkValidation = AgentKnobs.EnableTarSymlinkValidation.GetValue(context).AsBoolean();
 
             int tarsFoundCount = 0;
 
@@ -475,7 +477,30 @@ namespace Agent.Plugins
                     string relativeFileArtifactDirPath = Path.GetDirectoryName(relativeFileArtifactPath).TrimStart('/');
                     string extractedFilesDir = Path.Combine(extractedTarsTempPath, relativeFileArtifactDirPath);
 
-                    ExtractTar(fileArtifactPath, extractedFilesDir, context);
+                    if (enableTarSymlinkValidation)
+                    {
+                        try
+                        {
+                            ExtractTar(fileArtifactPath, extractedFilesDir, context);
+                            ValidateSymbolicLinks(extractedFilesDir, extractedFilesDir);
+                        }
+                        catch
+                        {
+                            try
+                            {
+                                IOUtil.DeleteDirectory(extractedFilesDir, cancellationToken);
+                                IOUtil.DeleteFile(fileArtifactPath);
+                            }
+                            catch
+                            {
+                            }
+                            throw;
+                        }
+                    }
+                    else
+                    {
+                        ExtractTar(fileArtifactPath, extractedFilesDir, context);
+                    }
 
                     try
                     {
@@ -546,6 +571,135 @@ namespace Agent.Plugins
             {
                 throw new Exception(StringUtil.Loc("TarExtractionError", tarArchivePath, extractionStderr));
             }
+        }
+
+        internal static void ValidateSymbolicLinks(string currentDir, string extractedRoot)
+        {
+            string realRoot = ResolveRealPath(extractedRoot);
+            if (realRoot == null)
+            {
+                throw new Exception(StringUtil.Loc("TarSymlinkUnresolvable", extractedRoot));
+            }
+
+            ValidateSymbolicLinksRecursive(currentDir, realRoot);
+        }
+
+        private static void ValidateSymbolicLinksRecursive(string currentDir, string realRoot)
+        {
+            foreach (FileSystemInfo entry in new DirectoryInfo(currentDir).EnumerateFileSystemInfos())
+            {
+                if (entry.LinkTarget != null)
+                {
+                    string realTarget = ResolveRealPath(entry.FullName);
+                    if (realTarget == null)
+                    {
+                        throw new Exception(StringUtil.Loc("TarSymlinkUnresolvable", entry.FullName));
+                    }
+
+                    if (!IsInsideDirectory(realRoot, realTarget))
+                    {
+                        throw new Exception(StringUtil.Loc("TarSymlinkOutsideArtifactFolder", entry.FullName, realTarget));
+                    }
+                }
+                else if (entry is DirectoryInfo)
+                {
+                    ValidateSymbolicLinksRecursive(entry.FullName, realRoot);
+                }
+            }
+        }
+
+        private static bool IsInsideDirectory(string directory, string target)
+        {
+            string directoryWithSeparator = directory.EndsWith(Path.DirectorySeparatorChar)
+                ? directory
+                : directory + Path.DirectorySeparatorChar;
+            return string.Equals(target, directory, StringComparison.Ordinal)
+                || target.StartsWith(directoryWithSeparator, StringComparison.Ordinal);
+        }
+
+        private static string ResolveRealPath(string path)
+        {
+            const int maxSymlinkHops = 40;
+            const char separator = '/';
+
+            string absolutePath = Path.GetFullPath(path);
+            var remaining = new List<string>(absolutePath.TrimStart(separator).Split(separator, StringSplitOptions.RemoveEmptyEntries));
+            string resolved = separator.ToString();
+            int hops = 0;
+
+            while (remaining.Count > 0)
+            {
+                string component = remaining[0];
+                remaining.RemoveAt(0);
+
+                if (component == ".")
+                {
+                    continue;
+                }
+
+                if (component == "..")
+                {
+                    resolved = GetParentPath(resolved, separator);
+                    continue;
+                }
+
+                string candidate = CombinePath(resolved, component, separator);
+                string linkTarget = TryGetLinkTarget(candidate);
+
+                if (linkTarget == null)
+                {
+                    if (!Directory.Exists(candidate) && !File.Exists(candidate))
+                    {
+                        return null;
+                    }
+
+                    resolved = candidate;
+                }
+                else
+                {
+                    if (++hops > maxSymlinkHops)
+                    {
+                        return null;
+                    }
+
+                    if (linkTarget.StartsWith(separator))
+                    {
+                        resolved = separator.ToString();
+                    }
+
+                    remaining.InsertRange(0, linkTarget.Split(separator, StringSplitOptions.RemoveEmptyEntries));
+                }
+            }
+
+            return (Directory.Exists(resolved) || File.Exists(resolved)) ? resolved : null;
+        }
+
+        private static string TryGetLinkTarget(string path)
+        {
+            try
+            {
+                return new FileInfo(path).LinkTarget;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string GetParentPath(string resolved, char separator)
+        {
+            if (resolved.Length == 1)
+            {
+                return resolved;
+            }
+
+            int idx = resolved.LastIndexOf(separator);
+            return idx <= 0 ? separator.ToString() : resolved.Substring(0, idx);
+        }
+
+        private static string CombinePath(string resolved, string component, char separator)
+        {
+            return resolved.Length == 1 ? resolved + component : resolved + separator + component;
         }
 
         // Recursively moves sourcePath directory to targetPath

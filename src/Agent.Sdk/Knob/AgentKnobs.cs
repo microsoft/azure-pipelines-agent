@@ -548,6 +548,12 @@ namespace Agent.Sdk.Knob
             new PipelineFeatureSource("EnableArtifactNameValidation"),
             new BuiltInDefaultKnobSource("false"));
 
+        public static readonly Knob EnableTarSymlinkValidation = new Knob(
+            nameof(EnableTarSymlinkValidation),
+            "Enable TAR symlink validation.",
+            new PipelineFeatureSource("EnableTarSymlinkValidation"),
+            new BuiltInDefaultKnobSource("false"));
+
         public static readonly Knob EnableIncompatibleBuildArtifactsPathResolution = new Knob(
             nameof(EnableIncompatibleBuildArtifactsPathResolution),
             "Return DownloadBuildArtifactsV1 target path resolution behavior back to how it was originally implemented. This breaks back compatibility with DownloadBuildArtifactsV0.",

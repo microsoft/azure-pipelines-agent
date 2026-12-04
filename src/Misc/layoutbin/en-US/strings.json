@@ -667,6 +667,8 @@
   "TarSearchStart": "Starting to search for tar archives to extract",
   "TarsFound": "Found {0} tar archives to extract",
   "TarsNotFound": "No tar archives were found to extract",
+  "TarSymlinkOutsideArtifactFolder": "TAR archive contains a symbolic link that resolves outside of the artifact folder: {0} -> {1}",
+  "TarSymlinkUnresolvable": "TAR archive contains a symbolic link that cannot be resolved: {0}",
   "TaskDownloadFailed": "Failed to download task '{0}'. Error {1}",
   "TaskDownloadTimeout": "Task '{0}' didn't finish download within {1} seconds.",
   "TaskSignatureVerificationFailed": "Task signature verification failed.",
