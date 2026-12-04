@@ -128,7 +128,9 @@ namespace Microsoft.VisualStudio.Services.Agent.Listener
                 OSDescription = RuntimeInformation.OSDescription,
             };
             string sessionName = $"{Environment.MachineName ?? "AGENT"}";
-            var taskAgentSession = new TaskAgentSession(sessionName, agent, systemCapabilities);
+            TaskAgentSession taskAgentSession = _settings.RequestId is Guid requestId
+                ? new CloudTaskAgentSession(sessionName, agent, systemCapabilities, requestId)
+                : new TaskAgentSession(sessionName, agent, systemCapabilities);
 
             string errorMessage = string.Empty;
             bool encounteringError = false;
