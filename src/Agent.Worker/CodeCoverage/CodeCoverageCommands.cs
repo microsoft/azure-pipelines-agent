@@ -80,7 +80,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.CodeCoverage
 
             var commandContext = context.GetHostContext().CreateService<IAsyncCommandContext>();
             commandContext.InitializeCommandContext(context, StringUtil.Loc("PublishCodeCoverage"));
-            commandContext.Task = PublishCodeCoverageAsync(context, commandContext, codeCoveragePublisher, coverageData, project, projectId, containerId.Value, context.CancellationToken);
+            commandContext.Task = PublishCodeCoverageAsync(context, commandContext, codeCoveragePublisher, coverageData, project, projectId, containerId.Value, context.CreateContainmentValidator(), context.CancellationToken);
             context.AsyncCommands.Add(commandContext);
         }
 
@@ -92,6 +92,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.CodeCoverage
             string project,
             Guid projectId,
             long containerId,
+            Func<string, string> pathValidator,
             CancellationToken cancellationToken)
         {
             //step 2: publish code coverage summary to TFS
@@ -113,6 +114,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.CodeCoverage
             try
             {
                 var filesToPublish = new List<Tuple<string, string>>();
+                var usingFallbackReportDirectory = false;
 
                 if (!Directory.Exists(newReportDirectory))
                 {
@@ -122,16 +124,22 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.CodeCoverage
                         executionContext.Warning(StringUtil.Loc("DirectoryNotFound", newReportDirectory));
                     }
                     newReportDirectory = GetCoverageDirectory(_buildId.ToString(), CodeCoverageConstants.ReportDirectory);
+                    usingFallbackReportDirectory = true;
                     Directory.CreateDirectory(newReportDirectory);
                 }
 
                 var summaryFileName = Path.GetFileName(_summaryFileLocation);
                 destinationSummaryFile = Path.Combine(newReportDirectory, CodeCoverageConstants.SummaryFileDirectory + _buildId, summaryFileName);
+                // Only a user-supplied report directory can contain links; the fallback temp directory is created fresh by the agent.
+                if (!usingFallbackReportDirectory)
+                {
+                    pathValidator?.Invoke(destinationSummaryFile);
+                }
                 Directory.CreateDirectory(Path.GetDirectoryName(destinationSummaryFile));
                 File.Copy(_summaryFileLocation, destinationSummaryFile, true);
 
                 commandContext.Output(StringUtil.Loc("ModifyingCoberturaIndexFile"));
-                ModifyCoberturaIndexDotHTML(newReportDirectory, executionContext);
+                ModifyCoberturaIndexDotHTML(newReportDirectory, executionContext, pathValidator);
 
                 filesToPublish.Add(new Tuple<string, string>(newReportDirectory, GetCoverageDirectoryName(_buildId.ToString(), CodeCoverageConstants.ReportDirectory)));
 
@@ -148,9 +156,9 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.CodeCoverage
                 }
                 commandContext.Output(StringUtil.Loc("PublishingCodeCoverageFiles"));
 
-                ChangeHtmExtensionToHtmlIfRequired(newReportDirectory, executionContext);
+                ChangeHtmExtensionToHtmlIfRequired(newReportDirectory, executionContext, pathValidator);
 
-                await codeCoveragePublisher.PublishCodeCoverageFilesAsync(commandContext, projectId, executionContext.Variables.System_JobId, containerId, filesToPublish, File.Exists(Path.Combine(newReportDirectory, CodeCoverageConstants.DefaultIndexFile)), cancellationToken);
+                await codeCoveragePublisher.PublishCodeCoverageFilesAsync(commandContext, projectId, executionContext.Variables.System_JobId, containerId, filesToPublish, File.Exists(Path.Combine(newReportDirectory, CodeCoverageConstants.DefaultIndexFile)), pathValidator, cancellationToken);
             }
             catch (SocketException ex)
             {
@@ -248,7 +256,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.CodeCoverage
         }
 
         // Changes the index.htm file to index.html if index.htm exists
-        private void ChangeHtmExtensionToHtmlIfRequired(string reportDirectory, IExecutionContext executionContext)
+        private void ChangeHtmExtensionToHtmlIfRequired(string reportDirectory, IExecutionContext executionContext, Func<string, string> pathValidator)
         {
             var defaultIndexFile = Path.Combine(reportDirectory, CodeCoverageConstants.DefaultIndexFile);
             var htmIndexFile = Path.Combine(reportDirectory, CodeCoverageConstants.HtmIndexFile);
@@ -259,6 +267,9 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.CodeCoverage
             {
                 try
                 {
+                    // File.Copy reads through links, so the source must stay inside the work directory.
+                    pathValidator?.Invoke(htmIndexFile);
+                    pathValidator?.Invoke(defaultIndexFile);
                     File.Copy(sourceFileName: htmIndexFile, destFileName: defaultIndexFile);
                 }
                 catch (Exception ex)
@@ -274,7 +285,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.CodeCoverage
         /// the non-framed version
         /// </summary>
         /// <param name="reportDirectory"></param>
-        private void ModifyCoberturaIndexDotHTML(string reportDirectory, IExecutionContext executionContext)
+        private void ModifyCoberturaIndexDotHTML(string reportDirectory, IExecutionContext executionContext, Func<string, string> pathValidator)
         {
             try
             {
@@ -286,6 +297,10 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.CodeCoverage
                     File.Exists(indexHtml) &&
                     File.Exists(nonFrameHtml))
                 {
+                    pathValidator?.Invoke(nonFrameHtml);
+                    pathValidator?.Invoke(indexHtml);
+                    pathValidator?.Invoke(newIndexHtml);
+
                     // duplicating frame-summary.html to index.html and renaming index.html to newindex.html
                     try
                     {
