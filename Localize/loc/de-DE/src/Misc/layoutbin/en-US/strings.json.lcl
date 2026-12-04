@@ -3841,8 +3841,8 @@
       <Item ItemId=";NodeEOLPolicyBlocked" ItemType="0" PsrId="306" Leaf="true">
         <Str Cat="Text">
           <Val><![CDATA[Task requires {0} which has reached End-of-Life. This is blocked by organization policy. Please upgrade task to Node24. To temporarily disable this check: Set AGENT_RESTRICT_EOL_NODE_VERSIONS=false]]></Val>
-          <Tgt Cat="Text" Stat="Update" Orig="New">
-            <Val><![CDATA[Der Vorgang erfordert {0}, das das Ende des Lebenszyklus erreicht hat. Dies wird durch die Organisationsrichtlinie blockiert. Bitte aktualisieren Sie den Vorgang auf Node20 oder Node24. So deaktivieren Sie diese Überprüfung vorübergehend: AGENT_RESTRICT_EOL_NODE_VERSIONS=false festlegen]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[Der Vorgang erfordert {0}, das das Ende des Lebenszyklus erreicht hat. Dies wird durch die Organisationsrichtlinie blockiert. Bitte aktualisieren Sie den Vorgang auf Node24. So deaktivieren Sie diese Überprüfung vorübergehend: AGENT_RESTRICT_EOL_NODE_VERSIONS=false festlegen]]></Val>
           </Tgt>
           <Prev Cat="Text">
             <Val><![CDATA[Task requires {0} which has reached End-of-Life. This is blocked by organization policy. Please upgrade task to Node20 or Node24. To temporarily disable this check: Set AGENT_RESTRICT_EOL_NODE_VERSIONS=false]]></Val>
