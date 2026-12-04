@@ -165,8 +165,10 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.Release
 
             var endpoint = CreateEndpoint("Token");
             endpoint.Url = new Uri($"http://127.0.0.1:{port}/");
-            endpoint.Authorization.Parameters.Add("username", "user");
-            endpoint.Authorization.Parameters.Add("password", "password");
+            const string username = "user";
+            const string password = "password";
+            endpoint.Authorization.Parameters.Add("username", username);
+            endpoint.Authorization.Parameters.Add("password", password);
             var headers = new List<AuthorizationHeader>
             {
                 new AuthorizationHeader
@@ -181,7 +183,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.Release
 
             Assert.Equal("Bearer returned-token", request.Headers["Authorization"]);
             string requestText = await server;
-            Assert.Contains("Authorization: Basic dXNlcjpwYXNzd29yZA==", requestText);
+            string expectedCredentials = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{username}:{password}"));
+            Assert.Contains($"Authorization: Basic {expectedCredentials}", requestText);
         }
 
         [Fact]
