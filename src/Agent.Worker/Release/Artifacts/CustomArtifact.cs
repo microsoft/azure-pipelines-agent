@@ -33,6 +33,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Release.Artifacts
             if (customArtifactDetails != null)
             {
                 IEnumerable<string> artifactDetails = CustomArtifactEndpoint.Query(
+                    HostContext,
                     ToServiceEndpoint(customArtifactDetails.Endpoint),
                     customArtifactDetails.ArtifactsUrl,
                     customArtifactDetails.ResultSelector,
@@ -192,6 +193,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Release.Artifacts
                 // Query for all artifact versions for given artifact source id, these parameters are contained in customArtifactDetails.ArtifactVariables
                 var versionBelongsToDefinition = false;
                 IEnumerable<string> versions = CustomArtifactEndpoint.Query(
+                    HostContext,
                     ToServiceEndpoint(customArtifactDetails.Endpoint),
                     customArtifactDetails.VersionsUrl,
                     customArtifactDetails.VersionsResultSelector,

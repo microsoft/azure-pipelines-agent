@@ -235,8 +235,9 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.Release
         [Trait("Category", "Worker")]
         public void EmptyQueryUrlEvaluatesTheResultTemplateWithoutARequest()
         {
+            using var host = new TestHostContext(this);
             var result = CustomArtifactEndpoint.Query(
-                CreateEndpoint("None"), null, null, "static-value", null,
+                host, CreateEndpoint("None"), null, null, "static-value", null,
                 new Dictionary<string, string>(), _ => { });
 
             Assert.Equal(new[] { "static-value" }, result);
@@ -247,8 +248,9 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.Release
         [Trait("Category", "Worker")]
         public void QueryUrlMustBeginWithTheEndpointPlaceholder()
         {
+            using var host = new TestHostContext(this);
             Assert.Throws<ServiceEndpointException>(() => CustomArtifactEndpoint.Query(
-                CreateEndpoint("None"), "https://example.test/items", null, null, null,
+                host, CreateEndpoint("None"), "https://example.test/items", null, null, null,
                 new Dictionary<string, string>(), _ => { }));
         }
 
@@ -289,7 +291,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.Release
                 new AuthorizationHeader { Name = "Metadata", Value = "true" },
                 new AuthorizationHeader { Name = "Authorization", Value = "Bearer {{endpoint.token}}" }
             };
-            var result = CustomArtifactEndpoint.Query(endpoint, "{{endpoint.url}}items",
+            using var host = new TestHostContext(this);
+            var result = CustomArtifactEndpoint.Query(host, endpoint, "{{endpoint.url}}items",
                 "jsonpath:$.value[*]", "{{{name}}}", headers, new Dictionary<string, string>(), warnings.Add);
 
             Assert.Equal(new[] { "one", "two" }, result);
@@ -298,6 +301,60 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.Release
             Assert.Contains("Authorization: Bearer secret", requestText);
             Assert.DoesNotContain("Metadata:", requestText, StringComparison.OrdinalIgnoreCase);
             Assert.Single(warnings);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public async Task CustomArtifactQueryUsesConfiguredAgentProxy()
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var proxyRequest = Task.Run(async () =>
+            {
+                using var connection = await listener.AcceptTcpClientAsync(timeout.Token);
+                using NetworkStream stream = connection.GetStream();
+                using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+                string firstLine = await reader.ReadLineAsync(timeout.Token);
+                while (!string.IsNullOrEmpty(await reader.ReadLineAsync(timeout.Token)))
+                {
+                }
+
+                byte[] body = Encoding.UTF8.GetBytes("{\"value\":[]}");
+                byte[] response = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(response, timeout.Token);
+                await stream.WriteAsync(body, timeout.Token);
+                return firstLine;
+            }, timeout.Token);
+
+            using var host = new TestHostContext(this);
+            var proxy = new Mock<IVstsAgentWebProxy>();
+            proxy.Setup(x => x.WebProxy).Returns(new WebProxy($"http://127.0.0.1:{port}"));
+            host.SetSingleton(proxy.Object);
+            host.SetSingleton(new Mock<IAgentCertificateManager>().Object);
+            var artifact = new CustomArtifact();
+            artifact.Initialize(host);
+            var definition = new ArtifactDefinition
+            {
+                Details = new CustomArtifactDetails
+                {
+                    Endpoint = new LegacyEndpoint
+                    {
+                        Url = new Uri("http://artifact.invalid/"),
+                        Authorization = new LegacyAuthorization { Scheme = "None" }
+                    },
+                    ArtifactsUrl = "{{endpoint.url}}artifacts",
+                    ResultSelector = "jsonpath:$.value[*]",
+                    ResultTemplate = "{{{name}}}",
+                    ArtifactVariables = new Dictionary<string, string>()
+                }
+            };
+
+            await artifact.DownloadAsync(new Mock<IExecutionContext>().Object, definition, "destination");
+
+            Assert.Equal("GET http://artifact.invalid/artifacts HTTP/1.1", await proxyRequest);
         }
 
         [Fact]

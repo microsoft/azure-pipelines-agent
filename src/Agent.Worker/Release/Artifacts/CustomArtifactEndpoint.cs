@@ -23,6 +23,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Release.Artifacts
     internal static class CustomArtifactEndpoint
     {
         internal static IEnumerable<string> Query(
+            IHostContext hostContext,
             ServiceEndpoint endpoint,
             string url,
             string selectorExpression,
@@ -58,11 +59,9 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Release.Artifacts
             RemoveForbiddenHeaders(request, warning);
             AuthorizeRequest(request, endpoint, headers, warning);
 
-            using var handler = new HttpClientHandler();
+            using var handler = hostContext.CreateHttpClientHandler();
             handler.ClientCertificates.AddRange(request.ClientCertificates);
-#pragma warning disable CA5399 // Match the previous endpoint client's certificate validation behavior.
             using var client = new HttpClient(handler);
-#pragma warning restore CA5399
             using var message = new HttpRequestMessage(HttpMethod.Get, request.RequestUri);
             if (!string.IsNullOrEmpty(request.Accept) &&
                 !message.Headers.TryAddWithoutValidation("Accept", request.Accept))
