@@ -312,7 +312,10 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.LogPluginHost
 
                 foreach (var fragment in new string[] { "Test1: 0", "Test1: 999", "Test1: Done", "Test2: 0", "Test2: 999", "Test2: Done" })
                 {
-                    Assert.True(trace.Outputs.Contains(fragment), $"Missing '{fragment}' in: {string.Join(Environment.NewLine, trace.Outputs)}");
+                    if (!trace.Outputs.Contains(fragment))
+                    {
+                        Assert.True(false, $"Missing '{fragment}' in: {string.Join(Environment.NewLine, trace.Outputs)}");
+                    }
                 }
             }
         }
