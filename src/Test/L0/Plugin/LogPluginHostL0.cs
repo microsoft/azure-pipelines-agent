@@ -27,18 +27,29 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.LogPluginHost
                 _trace = testHostContext.GetTrace();
             }
 
+            // Plugins run concurrently and write to this trace from multiple threads.
+            private readonly object _outputsLock = new object();
+
             public List<string> Outputs = new List<string>();
 
             public void Output(string message)
             {
-                Outputs.Add(message);
+                AddOutput(message);
                 _trace.Info(message);
             }
 
             public void Trace(string message)
             {
-                Outputs.Add(message);
+                AddOutput(message);
                 _trace.Info(message);
+            }
+
+            private void AddOutput(string message)
+            {
+                lock (_outputsLock)
+                {
+                    Outputs.Add(message);
+                }
             }
         }
 
@@ -301,7 +312,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.LogPluginHost
 
                 foreach (var fragment in new string[] { "Test1: 0", "Test1: 999", "Test1: Done", "Test2: 0", "Test2: 999", "Test2: Done" })
                 {
-                    Assert.True(trace.Outputs.Contains(fragment), $"Found '{fragment}' in: {trace.Outputs}");
+                    Assert.True(trace.Outputs.Contains(fragment), $"Missing '{fragment}' in: {string.Join(Environment.NewLine, trace.Outputs)}");
                 }
             }
         }
