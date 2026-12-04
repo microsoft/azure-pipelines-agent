@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Agent.Sdk;
 using BuildXL.Cache.ContentStore.Hashing;
+using Microsoft.VisualStudio.Services.Agent.Util;
 using Microsoft.VisualStudio.Services.BlobStore.WebApi;
 
 namespace Agent.Plugins.PipelineCache
@@ -35,6 +36,14 @@ namespace Agent.Plugins.PipelineCache
             {
                 throw new DirectoryNotFoundException($"Please specify path to a directory, File path is not allowed. {inputPath} is a file.");
             }
+
+            string originalInputPath = inputPath;
+            inputPath = PluginFileAccessGuard.Check(context, () =>
+            {
+                string fullInputPath = Path.GetFullPath(originalInputPath);
+                PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, fullInputPath, write: false);
+                return fullInputPath;
+            }, originalInputPath);
 
             var archiveFileName = CreateArchiveFileName();
             var archiveFile = Path.Combine(Path.GetTempPath(), archiveFileName);
@@ -73,6 +82,15 @@ namespace Agent.Plugins.PipelineCache
             CancellationToken cancellationToken)
         {
             ValidateTarManifest(manifest);
+
+            // Check before creating the folder, since creating it follows links.
+            string originalTargetDirectory = targetDirectory;
+            targetDirectory = PluginFileAccessGuard.Check(context, () =>
+            {
+                string fullTargetDirectory = Path.GetFullPath(originalTargetDirectory);
+                PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, fullTargetDirectory, write: true);
+                return fullTargetDirectory;
+            }, originalTargetDirectory);
 
             Directory.CreateDirectory(targetDirectory);
 

@@ -3,6 +3,7 @@
 
 using Agent.Sdk;
 using BuildXL.Cache.ContentStore.Interfaces.Utils;
+using Microsoft.VisualStudio.Services.Agent.Util;
 using Microsoft.VisualStudio.Services.PipelineCache.WebApi;
 using Minimatch;
 using System;
@@ -303,13 +304,15 @@ namespace Agent.Plugins.PipelineCache
                         Enumeration enumerate = kvp.Key;
                         List<string> absoluteIncludeGlobs = kvp.Value;
                         context.Verbose($"Enumerating starting at root `{enumerate.RootPath}` with pattern `{enumerate.Pattern}` and depth `{enumerate.Depth}`.");
-                        IEnumerable<string> files = Directory.EnumerateFiles(enumerate.RootPath, enumerate.Pattern, enumerate.Depth);
+                        IEnumerable<string> files = PluginFileAccessGuard.EnumerateFiles(context, enumerate.RootPath, enumerate.Pattern, enumerate.Depth);
                         Func<string, bool> filter = CreateFilter(context, absoluteIncludeGlobs, absoluteExcludeRules);
                         files = files.Where(f => filter(f)).Distinct();
 
                         foreach (string path in files)
                         {
-                            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                            string resolvedPath = PluginFileAccessGuard.CheckPath(context, path, write: false);
+
+                            using (var fs = new FileStream(resolvedPath, FileMode.Open, FileAccess.Read, FileShare.Read))
                             {
                                 // Path.GetRelativePath returns 'The relative path, or path if the paths don't share the same root.'
                                 string displayPath = filePathRoot == null ? path : Path.GetRelativePath(filePathRoot, path);
