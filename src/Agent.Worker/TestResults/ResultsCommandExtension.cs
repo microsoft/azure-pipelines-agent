@@ -7,7 +7,6 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Xml;
-using Microsoft.IdentityModel.Tokens;
 using Microsoft.TeamFoundation.DistributedTask.WebApi;
 using Microsoft.TeamFoundation.TestClient.PublishTestResults;
 using Microsoft.TeamFoundation.TestManagement.WebApi;
@@ -385,7 +384,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults
                     publisher.InitializePublisher(executionContext, teamProject, connection, input.TestRunner);
 
                     var publishOptions = GetPublishOptions(input);
-                    if (!input.TestCaseResults.IsNullOrEmpty() && !input.TestPlanId.IsNullOrEmpty())
+                    if (input.TestCaseResults?.Length > 0 && !string.IsNullOrEmpty(input.TestPlanId))
                     {
                         isTestRunOutcomeFailed = await publisher.PublishAsync(testRunContext, input.TestResultFiles, input.TestCaseResults, publishOptions, executionContext.CancellationToken);
                     }
