@@ -8,9 +8,12 @@ using Microsoft.VisualStudio.Services.Agent.Listener;
 using Microsoft.VisualStudio.Services.Agent.Capabilities;
 using Microsoft.VisualStudio.Services.Agent.Listener.Configuration;
 using Microsoft.VisualStudio.Services.Common;
+using Microsoft.VisualStudio.Services.WebApi;
 using Moq;
+using Newtonsoft.Json.Linq;
 using System;
 using System.Net.Http;
+using System.Net.Http.Formatting;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
@@ -114,22 +117,18 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Listener
             {
                 Guid? allocationId = hasAllocationId ? Guid.NewGuid() : (Guid?)null;
                 _settings.RequestId = allocationId;
-                var sentAllocationIds = new List<Guid?>();
+                var sentSessions = new List<TaskAgentSession>();
                 _capabilitiesManager
                     .Setup(x => x.GetCapabilitiesAsync(_settings, It.IsAny<CancellationToken>()))
-                    .ReturnsAsync(new Dictionary<string, string>());
+                    .ReturnsAsync(new Dictionary<string, string> { ["testCapability"] = "value" });
                 _credMgr.Setup(x => x.LoadCredentials()).Returns(new VssCredentials());
                 _agentServer
                     .Setup(x => x.CreateAgentSessionAsync(
                         _settings.PoolId,
                         It.IsAny<TaskAgentSession>(),
                         tokenSource.Token))
-                    .Callback<int, TaskAgentSession, CancellationToken>((poolId, session, token) =>
-                    {
-                        sentAllocationIds.Add(session.RequestId);
-                        Assert.Equal(_settings.AgentId, session.Agent.Id);
-                    })
-                    .Returns(() => sentAllocationIds.Count == 1
+                    .Callback<int, TaskAgentSession, CancellationToken>((poolId, session, token) => sentSessions.Add(session))
+                    .Returns(() => sentSessions.Count == 1
                         ? Task.FromException<TaskAgentSession>(new HttpRequestException("Temporary connection failure"))
                         : Task.FromResult(new TaskAgentSession()));
 
@@ -138,8 +137,24 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Listener
 
                 Assert.True(await listener.CreateSessionAsync(tokenSource.Token));
                 Assert.True(await listener.CreateSessionAsync(tokenSource.Token));
-                Assert.Equal(3, sentAllocationIds.Count);
-                Assert.All(sentAllocationIds, sentAllocationId => Assert.Equal(allocationId, sentAllocationId));
+                Assert.Equal(3, sentSessions.Count);
+                foreach (TaskAgentSession session in sentSessions)
+                {
+                    // Use the same declared type and formatter as TaskAgentHttpClient.
+                    using var content = new ObjectContent<TaskAgentSession>(session, new VssJsonMediaTypeFormatter(true));
+                    JObject body = JObject.Parse(await content.ReadAsStringAsync());
+                    Assert.Equal(_settings.AgentId, (int)body["agent"]["id"]);
+                    Assert.Equal("value", (string)body["systemCapabilities"]["testCapability"]);
+                    Assert.Equal(Guid.Empty, (Guid)body["sessionId"]);
+                    if (allocationId.HasValue)
+                    {
+                        Assert.Equal(allocationId.Value, (Guid)body["requestId"]);
+                    }
+                    else
+                    {
+                        Assert.Null(body["requestId"]);
+                    }
+                }
                 _agentServer.Verify(x => x.CreateAgentSessionAsync(
                     _settings.PoolId,
                     It.IsAny<TaskAgentSession>(),
@@ -175,7 +190,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Listener
                     () => listener.CreateSessionAsync(tokenSource.Token)));
                 _agentServer.Verify(x => x.CreateAgentSessionAsync(
                     _settings.PoolId,
-                    It.Is<TaskAgentSession>(session => session.RequestId == _settings.RequestId),
+                    It.IsAny<TaskAgentSession>(),
                     tokenSource.Token), Times.Once());
             }
         }
