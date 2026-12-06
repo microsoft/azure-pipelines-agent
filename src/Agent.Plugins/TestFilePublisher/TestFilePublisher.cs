@@ -130,9 +130,9 @@ namespace Agent.Plugins.Log.TestFilePublisher
             }
         }
 
-        protected async Task<IEnumerable<string>> FindTestFilesAsync()
+        protected Task<IEnumerable<string>> FindTestFilesAsync()
         {
-            return await _testFileFinder.FindAsync(_pipelineConfig.Patterns);
+            return _testFileFinder.FindAsync(_pipelineConfig.Patterns);
         }
 
         private void Initialize()

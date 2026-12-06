@@ -73,7 +73,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Release
             return artifacts;
         }
 
-        public async Task<RMContracts.Release> UpdateReleaseName(
+        public Task<RMContracts.Release> UpdateReleaseName(
             string releaseId,
             Guid projectId,
             string releaseName,
@@ -85,7 +85,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Release
                 Comment = StringUtil.Loc("RMUpdateReleaseNameForReleaseComment", releaseName)
             };
 
-            return await _releaseHttpClient.UpdateReleaseResourceAsync(updateMetadata, projectId, int.Parse(releaseId), cancellationToken: cancellationToken);
+            return _releaseHttpClient.UpdateReleaseResourceAsync(updateMetadata, projectId, int.Parse(releaseId), cancellationToken: cancellationToken);
         }
     }
 }
