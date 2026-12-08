@@ -1920,7 +1920,7 @@ namespace Agent.Plugins.Repository
             string password,
             bool useBearerAuthType)
         {
-            string authorityUrl = repositoryUrl.AbsoluteUri.Replace(repositoryUrl.PathAndQuery, string.Empty);
+            string authorityUrl = repositoryUrl.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped);
             string configKey = $"http.{authorityUrl}.extraheader";
             return ComposeGitArgs(executionContext, gitCommandManager, configKey, username, password, useBearerAuthType);
         }
