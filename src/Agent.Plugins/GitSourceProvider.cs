@@ -868,7 +868,9 @@ namespace Agent.Plugins.Repository
                     // Apply credentials to checkout if either feature flag condition was satisfied
                     if (shouldAddCredentials)
                     {
-                        additionalCheckoutArgs.Add(args);
+                        string checkoutConfigKey = $"http.{repositoryUrl.AbsoluteUri}.extraheader";
+                        string checkoutArgs = ComposeGitArgs(executionContext, gitCommandManager, checkoutConfigKey, username, password, useBearerAuthType);
+                        additionalCheckoutArgs.Add(checkoutArgs);
                     }
                 }
                 else
