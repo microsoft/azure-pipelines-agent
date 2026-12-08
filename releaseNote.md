@@ -1,3 +1,19 @@
+## Features
+ - Retry final timeline update (#5777)
+ - Fix operator-precedence bug in DownloadBuildArtifact (#5787)
+ - directory check for validate container path (#5771)
+ - Preserve cloud allocation identity during agent session creation (#5795)
+
+## Bugs
+ - Reject dot-only artifact names and enforce path containment on multi-download (#5788)
+ - Enforce container mount boundaries for plugin tasks (DownloadBuildArtifacts, Cache) (#5759)
+ - Allow Node 24 handler selection with Node 20 override (#5792)
+ - added tar symlink validation for DownloadbuildartifactsV1 (#5785)
+
+## Misc
+ - Localization update (#5775)
+ - Update mingit to 2.56.1.2 (#5790)
+
 
 ## Agent Downloads
 
