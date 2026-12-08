@@ -208,7 +208,9 @@ public sealed class TestPluginGitSourceProviderL0
             string checkout = Assert.Single(git.GitCommandCallsOptions
                 .Where(call => call.StartsWith($"{target},checkout,", StringComparison.Ordinal))
                 .Where(call => !call.Contains(" -- .lfsconfig", StringComparison.Ordinal)));
-            string authorityUrl = "https://dev.azure.com";
+            string authorityUrl = repositoryHasUsername
+                ? "https://test-user@dev.azure.com"
+                : "https://dev.azure.com";
             string expectedConfig = useSecureParameterPassing
                 ? $"--config-env=http.{authorityUrl}.extraheader="
                 : $"-c http.{authorityUrl}.extraheader=";
