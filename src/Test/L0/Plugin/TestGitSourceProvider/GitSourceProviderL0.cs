@@ -158,9 +158,11 @@ public sealed class TestPluginGitSourceProviderL0
     [Theory]
     [Trait("Level", "L0")]
     [Trait("Category", "Plugin")]
-    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT")]
-    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT_ENHANCED")]
-    public async Task GetSourceAsync_ScopesPartialCloneCheckoutCredentialsToRepository(string featureKnob)
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT", true)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT", false)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT_ENHANCED", true)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT_ENHANCED", false)]
+    public async Task GetSourceAsync_ScopesPartialCloneCheckoutCredentialsToAuthority(string featureKnob, bool useSecureParameterPassing)
     {
         using TestHostContext hc = new(this);
         var tc = new MockAgentTaskPluginExecutionContext(hc.GetTrace());
@@ -189,6 +191,7 @@ public sealed class TestPluginGitSourceProviderL0
             tc.Inputs[Pipelines.PipelineConstants.CheckoutTaskInputs.Lfs] = "true";
             tc.Variables.Add("AGENT_USE_FETCH_FILTER_IN_CHECKOUT_TASK", "true");
             tc.Variables.Add(featureKnob, "true");
+            tc.Variables.Add("agent.GitUseSecureParameterPassing", useSecureParameterPassing.ToString());
 
             var git = new CredentialGitCliManager();
             var provider = new CredentialGitSourceProvider(git);
@@ -197,9 +200,17 @@ public sealed class TestPluginGitSourceProviderL0
             string checkout = Assert.Single(git.GitCommandCallsOptions
                 .Where(call => call.StartsWith($"{target},checkout,", StringComparison.Ordinal))
                 .Where(call => !call.Contains(" -- .lfsconfig", StringComparison.Ordinal)));
-            string expectedConfig = $"--config-env=http.{repository.Url.AbsoluteUri}.extraheader=";
+            string authorityUrl = repository.Url.GetLeftPart(UriPartial.Authority);
+            string expectedConfig = useSecureParameterPassing
+                ? $"--config-env=http.{authorityUrl}.extraheader="
+                : $"-c http.{authorityUrl}.extraheader=";
             Assert.Contains(expectedConfig, checkout);
             Assert.DoesNotContain("--config-env=http.extraheader=", checkout);
+            Assert.DoesNotContain("-c http.extraheader=", checkout);
+
+            string lfsFetch = Assert.Single(git.GitCommandCallsOptions
+                .Where(call => call.StartsWith($"{target},lfs,fetch origin ", StringComparison.Ordinal)));
+            Assert.Equal(lfsFetch.Split(',')[3], checkout.Split(',')[3]);
         }
         finally
         {
