@@ -158,11 +158,15 @@ public sealed class TestPluginGitSourceProviderL0
     [Theory]
     [Trait("Level", "L0")]
     [Trait("Category", "Plugin")]
-    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT", true)]
-    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT", false)]
-    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT_ENHANCED", true)]
-    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT_ENHANCED", false)]
-    public async Task GetSourceAsync_ScopesPartialCloneCheckoutCredentialsToAuthority(string featureKnob, bool useSecureParameterPassing)
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT", true, false)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT", false, false)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT_ENHANCED", true, false)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT_ENHANCED", false, false)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT", true, true)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT", false, true)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT_ENHANCED", true, true)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT_ENHANCED", false, true)]
+    public async Task GetSourceAsync_ScopesPartialCloneCheckoutCredentialsToAuthority(string featureKnob, bool useSecureParameterPassing, bool repositoryHasUsername)
     {
         using TestHostContext hc = new(this);
         var tc = new MockAgentTaskPluginExecutionContext(hc.GetTrace());
@@ -181,6 +185,10 @@ public sealed class TestPluginGitSourceProviderL0
                 }
             };
             var repository = GetRepository(hc, "myrepo", "myrepo");
+            if (repositoryHasUsername)
+            {
+                repository.Url = new Uri("https://test-user@dev.azure.com/test/_git/myrepo");
+            }
             repository.Endpoint = new Pipelines.ServiceEndpointReference { Id = endpoint.Id };
             repository.Properties.Set<string>(Pipelines.RepositoryPropertyNames.Path, target);
             repository.Properties.Set<string>(Pipelines.RepositoryPropertyNames.Ref, "refs/heads/main");
@@ -200,7 +208,7 @@ public sealed class TestPluginGitSourceProviderL0
             string checkout = Assert.Single(git.GitCommandCallsOptions
                 .Where(call => call.StartsWith($"{target},checkout,", StringComparison.Ordinal))
                 .Where(call => !call.Contains(" -- .lfsconfig", StringComparison.Ordinal)));
-            string authorityUrl = repository.Url.GetLeftPart(UriPartial.Authority);
+            string authorityUrl = "https://dev.azure.com";
             string expectedConfig = useSecureParameterPassing
                 ? $"--config-env=http.{authorityUrl}.extraheader="
                 : $"-c http.{authorityUrl}.extraheader=";
