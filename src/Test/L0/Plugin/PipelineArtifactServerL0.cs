@@ -64,7 +64,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
                 {
                     var context = CreateContext(hostContext, mount, enforce: true);
 
-                    Assert.Equal(Path.GetFullPath(source), PipelineArtifactServer.EnsureSourceWithinMounts(context, source));
+                    // The guard returns the link-resolved path, e.g. /private/var for /var on macOS.
+                    Assert.Equal(PluginFileAccessGuard.ResolveAllLinks(source), PipelineArtifactServer.EnsureSourceWithinMounts(context, source));
                 }
             }
             finally
