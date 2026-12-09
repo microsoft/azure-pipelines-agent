@@ -67,6 +67,20 @@ function clearEmptyHashValueLine(filePath) {
 }
 
 /**
+ * Authenticates child git processes with an Authorization header instead of URL userinfo,
+ * which git can drop when Azure Repos redirects the clone URL. Passed via GIT_CONFIG_*
+ * environment variables (git 2.31+) so the token never appears in command lines or logs.
+ */
+function configureGitAuth() {
+    if (!process.env.PAT || process.env.GIT_CONFIG_KEY_0 === 'http.extraheader') {
+        return;
+    }
+    process.env.GIT_CONFIG_COUNT = '1';
+    process.env.GIT_CONFIG_KEY_0 = 'http.extraheader';
+    process.env.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: bearer ${process.env.PAT}`;
+}
+
+/**
  * Create AzureDevOps pull request using files from `INTEGRATION_DIR`
  * @param {string} repo AzureDevOps repo name
  * @param {string} project AzureDevOps project name
@@ -82,8 +96,10 @@ async function openPR(repo, project, sourceBranch, targetBranch, commitMessage, 
 
     const repoPath = path.join(INTEGRATION_DIR, repo);
 
+    configureGitAuth();
+
     if (!fs.existsSync(repoPath)) {
-        const gitUrl = `https://${process.env.PAT}@${orgUrl}/${project}/_git/${repo}`;
+        const gitUrl = `${httpsOrgUrl}/${project}/_git/${repo}`;
         util.execInForeground(`${GIT} clone --depth 1 ${gitUrl} ${repoPath}`, null, dryrun);
     }
 

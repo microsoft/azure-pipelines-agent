@@ -60,11 +60,6 @@ parameters:
   default: true
   displayName: Test Proxy Agent
 
-- name: disableNotifications
-  type: boolean
-  default: false
-  displayName: Disable Teams Notifications
-
 # Skip CG
 variables:
   - name: OneES_JobScannedCount
@@ -458,42 +453,3 @@ extends:
               USERNAME: $(User)
               PAT: $(ACCESS_TOKEN)
               USEREMAIL: $(Email)
-
-      - stage: S_Notifications
-        displayName: Notifications
-        dependsOn:
-        - Verify_release
-        - CreatePRs
-        pool:
-          name: 1ES-ABTT-Shared-Pool
-          image: abtt-ubuntu-2404
-          os: linux
-        jobs:
-        - job: j_SendPRsNotifications
-          displayName: Send Release PRs notifications
-          variables:
-            IsTestRun: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.isTestRun'] ]
-            IsRelease: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.isRelease'] ]
-            AdoPrId: $[ stageDependencies.CreatePRs.create_ado_prs.outputs['s_CreateAdoPrs.AdoPrId'] ]
-            AdoPrLink: $[ stageDependencies.CreatePRs.create_ado_prs.outputs['s_CreateAdoPrs.AdoPrLink'] ]
-            CcPrId: $[ stageDependencies.CreatePRs.create_ado_prs.outputs['s_CreateAdoPrs.CcPrId'] ]
-            CcPrLink: $[ stageDependencies.CreatePRs.create_ado_prs.outputs['s_CreateAdoPrs.CcPrLink'] ]
-          condition: |
-            and(
-              not(${{ parameters.disableNotifications }}),
-              eq(variables.IsRelease, 'True'),
-              eq(variables.IsTestRun, 'False'),
-              not(${{ parameters.onlyGitHubRelease }})
-            )
-          steps:
-          - task: PowerShell@2
-            inputs:
-              targetType: 'filePath'
-              filePath: ./release/Send-PRsNotification.ps1
-            displayName: Send MS Teams notification
-            env:
-              TEAMS_WEBHOOK: $(MsTeamsWebhook)
-              ADO_PR_ID: $(AdoPrId)
-              ADO_PR_LINK: $(AdoPrLink)
-              CC_PR_ID: $(CcPrId)
-              CC_PR_LINK: $(CcPrLink)
