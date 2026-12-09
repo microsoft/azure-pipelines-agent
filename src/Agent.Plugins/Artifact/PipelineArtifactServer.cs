@@ -43,6 +43,8 @@ namespace Agent.Plugins
             IDictionary<string, string> properties,
             CancellationToken cancellationToken)
         {
+            source = EnsureSourceWithinMounts(context, source);
+
             // Get the client settings, if any.
             var tracer = DedupManifestArtifactClientFactory.CreateArtifactsTracer(verbose: false, (str) => context.OutputExternal(str));
             VssConnection connection = context.VssConnection;
@@ -122,6 +124,17 @@ namespace Agent.Plugins
 
                 context.Output(StringUtil.Loc("AssociateArtifactWithBuild", buildArtifact.Id, pipelineId));
             }
+        }
+
+        // The client reads the files itself, so the path and everything under it is checked first.
+        internal static string EnsureSourceWithinMounts(AgentTaskPluginExecutionContext context, string source)
+        {
+            return PluginFileAccessGuard.Check(context, () =>
+            {
+                string checkedSource = PluginFileAccessGuard.EnsureWithinMounts(context.Container, source, write: false);
+                PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, checkedSource, write: false);
+                return checkedSource;
+            }, source);
         }
 
         // Download pipeline artifact from Azure DevOps BlobStore service through DedupManifestArtifactClient to a target path
