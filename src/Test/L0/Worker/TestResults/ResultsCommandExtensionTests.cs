@@ -239,6 +239,73 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.TestResults
 
         #endregion
 
+        #region Attachment path validation tests
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "PublishTestResults")]
+        public void ValidateAttachmentPaths_RemovesAttachmentsOutsideBoundary()
+        {
+            var warnings = new List<string>();
+            Func<string, string> validator =
+                path => path.StartsWith("outside") ? throw new InvalidOperationException(path) : "canonical_" + path;
+
+            var subResult = new TestCaseSubResultData
+            {
+                AttachmentData = new AttachmentData { AttachmentsFilePathList = new List<string> { "outside_sub", "in_sub" } },
+                SubResultData = new List<TestCaseSubResultData>
+                {
+                    new TestCaseSubResultData { AttachmentData = new AttachmentData { AttachmentsFilePathList = new List<string> { "outside_nested" } } }
+                }
+            };
+            var retry = new TestRunData(new RunCreateModel("Retry")) { AttachmentsFilePathList = new List<string> { "outside_retry" } };
+            var run = new TestRunData(new RunCreateModel("Run"))
+            {
+                AttachmentsFilePathList = new List<string> { "outside_run", "in_run" },
+                TestResults = new List<TestCaseResultData>
+                {
+                    new TestCaseResultData
+                    {
+                        AttachmentData = new AttachmentData { AttachmentsFilePathList = new List<string> { "outside_result", "in_result" } },
+                        TestCaseSubResultData = new List<TestCaseSubResultData> { subResult }
+                    }
+                },
+                Retries = new List<TestRunData> { retry }
+            };
+            var build = new BuildData
+            {
+                BuildAttachments = new List<BuildAttachment>
+                {
+                    new BuildAttachment { Filename = "outside_build" },
+                    new BuildAttachment { Filename = "in_build" }
+                }
+            };
+
+            TestDataPublisher.ValidateAttachmentPaths(validator, warnings.Add, new List<TestRunData> { run }, new List<BuildData> { build });
+
+            Assert.Equal(new[] { "canonical_in_run" }, run.AttachmentsFilePathList);
+            Assert.Equal(new[] { "canonical_in_result" }, run.TestResults[0].AttachmentData.AttachmentsFilePathList);
+            Assert.Equal(new[] { "canonical_in_sub" }, subResult.AttachmentData.AttachmentsFilePathList);
+            Assert.Empty(subResult.SubResultData[0].AttachmentData.AttachmentsFilePathList);
+            Assert.Empty(retry.AttachmentsFilePathList);
+            Assert.Equal(new[] { "canonical_in_build" }, build.BuildAttachments.Select(a => a.Filename));
+            Assert.Equal(6, warnings.Count);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "PublishTestResults")]
+        public void ValidateAttachmentPaths_NoValidatorLeavesDataUntouched()
+        {
+            var run = new TestRunData(new RunCreateModel("Run")) { AttachmentsFilePathList = new List<string> { "/etc/passwd" } };
+
+            TestDataPublisher.ValidateAttachmentPaths(null, null, new List<TestRunData> { run }, null);
+
+            Assert.Equal(new[] { "/etc/passwd" }, run.AttachmentsFilePathList);
+        }
+
+        #endregion
+
         #region DetectAndSetRetriesForTestRun tests
 
         [Fact]

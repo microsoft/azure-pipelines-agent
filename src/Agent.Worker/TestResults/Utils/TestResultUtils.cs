@@ -12,6 +12,29 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults.Utils
 {
     internal static class TestResultUtils
     {
+        /// <summary>
+        /// Checks an attachment path read from a result file against the container work directory.
+        /// Returns the resolved path to open, or null (after a warning) when it is outside the work directory.
+        /// A null validator means validation does not apply and the path is returned unchanged.
+        /// </summary>
+        public static string ValidateAttachmentPath(Func<string, string> validator, string path, Action<string> warn)
+        {
+            if (validator == null || string.IsNullOrEmpty(path))
+            {
+                return path;
+            }
+
+            try
+            {
+                return validator(path);
+            }
+            catch (InvalidOperationException ex)
+            {
+                warn?.Invoke(ex.Message);
+                return null;
+            }
+        }
+
         public static void StoreTestRunSummaryInEnvVar(IExecutionContext executionContext, TestRunSummary testRunSummary, string testRunner, string name, string description = "")
         {
             if (AgentKnobs.DisableTestsMetadata.GetValue(executionContext).AsBoolean())

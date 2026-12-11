@@ -44,11 +44,13 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults
         private bool _isFlakyCheckEnabled;
         private TestRunDataPublisherHelper _testRunPublisherHelper;
         private ITestResultsServer _testResultsServer;
+        private Func<string, string> _pathValidator;
 
         public void InitializePublisher(IExecutionContext context, string projectName, VssConnection connection, string testRunner)
         {
             Trace.Entering();
             _executionContext = context;
+            _pathValidator = context.CreateContainmentValidator();
             _projectName = projectName;
             _connection = connection;
             _testRunner = testRunner;
@@ -76,8 +78,10 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults
                 if (testDataProvider != null)
                 {
                     var testRunData = testDataProvider.GetTestRunData();
+                    var buildData = testDataProvider.GetBuildData();
+                    ValidateAttachmentPaths(_pathValidator, _executionContext.Warning, testRunData, buildData);
                     Task<IList<TestRun>> publishtestRunDataTask = Task.Run(() => _testRunPublisher.PublishTestRunDataAsync(runContext, _projectName, testRunData, publishOptions, cancellationToken));
-                    Task uploadBuildDataAttachmentTask = Task.Run(() => UploadBuildDataAttachment(runContext, testDataProvider.GetBuildData(), cancellationToken));
+                    Task uploadBuildDataAttachmentTask = Task.Run(() => UploadBuildDataAttachment(runContext, buildData, cancellationToken));
 
                     publishTasks.Add(publishtestRunDataTask);
 
@@ -140,6 +144,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults
                 if (testDataProvider != null)
                 {
                     var testRunData = testDataProvider.GetTestRunData();
+                    var buildData = testDataProvider.GetBuildData();
+                    ValidateAttachmentPaths(_pathValidator, _executionContext.Warning, testRunData, buildData);
 
                     if (!testCaseResults.IsNullOrEmpty())
                     {
@@ -196,7 +202,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults
 
                     //publishing run level attachment
                     Task<IList<TestRun>> publishtestRunDataTask = Task.Run(() => _testRunPublisher.PublishTestRunDataAsync(runContext, _projectName, testRunData, publishOptions, cancellationToken));
-                    Task uploadBuildDataAttachmentTask = Task.Run(() => UploadBuildDataAttachment(runContext, testDataProvider.GetBuildData(), cancellationToken));
+                    Task uploadBuildDataAttachmentTask = Task.Run(() => UploadBuildDataAttachment(runContext, buildData, cancellationToken));
 
                     publishTasks.Add(publishtestRunDataTask);
 
@@ -247,6 +253,100 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults
                 _executionContext.Warning("Failed to publish test run data: " + ex.ToString());
             }
             return false;
+        }
+
+        // Attachment paths are read from the result files, so they must be checked against the container
+        // work directory before the publish library reads them. Mutates the parsed data in place.
+        internal static void ValidateAttachmentPaths(Func<string, string> validator, Action<string> warn, IList<TestRunData> testRunData, IList<BuildData> buildData)
+        {
+            if (validator == null)
+            {
+                return;
+            }
+
+            // Returns null for a blocked path.
+            Func<string, string> check = path => TestResultUtils.ValidateAttachmentPath(validator, path, warn);
+
+            if (testRunData != null)
+            {
+                foreach (var run in testRunData)
+                {
+                    ValidateRunAttachmentPaths(run, check);
+                }
+            }
+
+            if (buildData != null)
+            {
+                foreach (var build in buildData.Where(b => b?.BuildAttachments != null))
+                {
+                    var allowed = new List<BuildAttachment>();
+                    foreach (var attachment in build.BuildAttachments)
+                    {
+                        string validated = check(attachment?.Filename);
+                        if (validated != null)
+                        {
+                            attachment.Filename = validated;
+                            allowed.Add(attachment);
+                        }
+                    }
+
+                    build.BuildAttachments = allowed;
+                }
+            }
+        }
+
+        private static void ValidateRunAttachmentPaths(TestRunData run, Func<string, string> check)
+        {
+            if (run == null)
+            {
+                return;
+            }
+
+            run.AttachmentsFilePathList = FilterPaths(run.AttachmentsFilePathList, check);
+
+            if (run.TestResults != null)
+            {
+                foreach (var result in run.TestResults.Where(r => r != null))
+                {
+                    ValidateAttachmentData(result.AttachmentData, check);
+                    ValidateSubResultAttachmentPaths(result.TestCaseSubResultData, check);
+                }
+            }
+
+            if (run.Retries != null)
+            {
+                foreach (var retry in run.Retries)
+                {
+                    ValidateRunAttachmentPaths(retry, check);
+                }
+            }
+        }
+
+        private static void ValidateSubResultAttachmentPaths(List<TestCaseSubResultData> subResults, Func<string, string> check)
+        {
+            if (subResults == null)
+            {
+                return;
+            }
+
+            foreach (var subResult in subResults.Where(s => s != null))
+            {
+                ValidateAttachmentData(subResult.AttachmentData, check);
+                ValidateSubResultAttachmentPaths(subResult.SubResultData, check);
+            }
+        }
+
+        private static void ValidateAttachmentData(AttachmentData attachmentData, Func<string, string> check)
+        {
+            if (attachmentData != null)
+            {
+                attachmentData.AttachmentsFilePathList = FilterPaths(attachmentData.AttachmentsFilePathList, check);
+            }
+        }
+
+        private static List<string> FilterPaths(IEnumerable<string> paths, Func<string, string> check)
+        {
+            return paths?.Select(check).Where(p => p != null).ToList();
         }
 
         private TestDataProvider ParseTestResultsFile(TestRunContext runContext, List<string> testResultFiles)
