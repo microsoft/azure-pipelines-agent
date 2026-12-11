@@ -165,7 +165,7 @@ jobs:
       TARGET_BRANCH: $(CheckoutBranch)
     condition: |
       and(
-        eq(variables['Build.SourceBranch'], 'refs/heads/master'),
+        succeeded(),
         ne(variables.CheckoutBranch, '')
       )
 
