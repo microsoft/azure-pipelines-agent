@@ -11,7 +11,7 @@ const fetch = require('node-fetch');
 const OWNER = 'microsoft';
 const REPO = 'azure-pipelines-agent';
 const GIT = 'git';
-const VALID_RELEASE_RE = /^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$/;
+const VALID_RELEASE_RE = /^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![\s\S])/;
 const octokit = new Octokit({}); // only read-only operations, no need to auth
 
 const graphqlWithFetch = graphql.defaults({ // Create a reusable GraphQL instance with fetch
@@ -28,8 +28,8 @@ process.env.EDITOR = process.env.EDITOR === undefined ? 'code --wait' : process.
 var opt = require('node-getopt').create([
     ['', 'dryrun', 'Dry run only, do not actually commit new release'],
     ['', 'derivedFrom=version', 'Used to get PRs merged since this release was created', 'lastMinorRelease'],
-    ['', 'branch=branch', 'Branch to select PRs merged into', 'master'],
-    ['', 'targetCommitId=commit', 'Fetch PRs merged since this commit', ''],
+    ['', 'branch=branch', 'Source branch: master or releases/<major>.<minor>.<patch>', 'master'],
+    ['', 'targetCommitId=commit', 'Source commit for the release branch and release notes', ''],
     ['h', 'help', 'Display this help'],
 ])
     .setHelp(
@@ -42,8 +42,7 @@ var opt = require('node-getopt').create([
 
 async function verifyNewReleaseTagOk(newRelease) {
     if (!newRelease || !newRelease.match(VALID_RELEASE_RE) || newRelease.endsWith('.999.999')) {
-        console.log(`Invalid version '${newRelease}'. Version must be in the form of <major>.<minor>.<patch> where each level is 0-999`);
-        process.exit(-1);
+        throw new Error(`Invalid version '${newRelease}'. Version must be in the form of <major>.<minor>.<patch> where each level is 0-999`);
     }
     try {
         var tag = 'v' + newRelease;
@@ -52,13 +51,15 @@ async function verifyNewReleaseTagOk(newRelease) {
             repo: REPO,
             tag: tag
         });
-
-        console.log(`Version ${newRelease} is already in use`);
-        process.exit(-1);
     }
-    catch {
+    catch (error) {
+        if (error.status !== 404) {
+            throw error;
+        }
         console.log(`Version ${newRelease} is available for use`);
+        return;
     }
+    throw new Error(`Version ${newRelease} is already in use`);
 }
 
 function writeAgentVersionFile(newRelease) {
@@ -69,25 +70,10 @@ function writeAgentVersionFile(newRelease) {
     return newRelease;
 }
 
-function filterCommitsUpToTarget(commitList) {
-    try{
-        var targetCommitId = opt.options.targetCommitId;
-        var targetIndex = commitList.indexOf(targetCommitId);
-
-        if (targetIndex === -1) {
-            console.log(`Debug: Commit ID ${targetCommitId} not found in the list.`);
-            return commitList;
-        }
-        // Return commits up to and including the target commit
-        return commitList.slice(0, targetIndex + 1);
-    }catch (e){
-        console.log(e);
-        console.error(`Unexpected error while filtering commits`);
-        process.exit(-1);
-    }
-}
-
 async function fetchPRsForSHAsGraphQL(commitSHAs) {
+    if (commitSHAs.length === 0) {
+        return [];
+    }
 
     var queryParts = commitSHAs.map((sha, index) => `
     commit${index + 1}: object(expression: "${sha}") { ... on Commit { associatedPullRequests(first: 1) { 
@@ -143,36 +129,54 @@ async function fetchPRsSincePreviousReleaseAndEditReleaseNotes(newRelease, callb
         var releaseTagPrefix = 'v' + majorVersion;
         console.log(`Getting latest release starting with ${releaseTagPrefix}`);
 
-        var latestReleaseInfo = filteredReleases.find(release => release.tag_name.toLowerCase().startsWith(releaseTagPrefix.toLowerCase()));
+        var startsWith = prefix => release => release.tag_name.toLowerCase().startsWith(prefix.toLowerCase());
+        var candidateReleases = filteredReleases.filter(startsWith(releaseTagPrefix));
 
         // Fall back to previous major version if no releases found for current major version
-        if (!latestReleaseInfo && majorVersion > 0) {
+        if (candidateReleases.length === 0 && majorVersion > 0) {
             var fallbackPrefix = 'v' + (majorVersion - 1);
             console.log(`No releases found with prefix ${releaseTagPrefix}, falling back to ${fallbackPrefix}`);
-            latestReleaseInfo = filteredReleases.find(release => release.tag_name.toLowerCase().startsWith(fallbackPrefix.toLowerCase()));
+            candidateReleases = filteredReleases.filter(startsWith(fallbackPrefix));
         }
 
-        if (!latestReleaseInfo) {
+        if (candidateReleases.length === 0) {
             console.log(`Error: No releases found with prefix ${releaseTagPrefix} or fallback. Aborting.`);
             process.exit(-1);
         }
 
-        console.log(`Previous release tag with ${latestReleaseInfo.tag_name} and published date is: ${latestReleaseInfo.published_at}`)
+        var head = opt.options.targetCommitId || opt.options.branch;
+        var candidateTags = candidateReleases.map(release => release.tag_name);
+        var sourceRelease = opt.options.branch.match(/^releases\/(.+)$/);
+        if (sourceRelease) {
+            candidateTags.unshift(`v${sourceRelease[1]}`);
+        }
 
+        var comparison;
         try {
-            var comparison = await octokit.repos.compareCommits({
-                owner: OWNER,
-                repo: REPO,
-                base: latestReleaseInfo.tag_name,
-                head: 'master',
-            });
+            // Use the newest release that is an ancestor of the source, skipping releases cut on other release branches.
+            for (var tag of candidateTags) {
+                try {
+                    var candidate = await octokit.repos.compareCommits({ owner: OWNER, repo: REPO, base: tag, head: head });
+                    if (candidate.data.status === 'ahead' || candidate.data.status === 'identical') {
+                        console.log(`Previous release tag is ${tag}`);
+                        comparison = candidate;
+                        break;
+                    }
+                    console.log(`Skipping ${tag}: it is not an ancestor of ${head}`);
+                } catch (e) {
+                    if (e.status !== 404) {
+                        throw e;
+                    }
+                    console.log(`Skipping ${tag}: tag not found`);
+                }
+            }
+            if (!comparison) {
+                throw new Error(`None of the releases ${candidateTags.join(', ')} is an ancestor of ${head}.`);
+            }
 
             var commitSHAs = comparison.data.commits.map(commit => commit.sha);
-            var filteredCommits = filterCommitsUpToTarget(commitSHAs);
-
             try {
-
-                var allPRs = await fetchPRsForSHAsGraphQL(filteredCommits);
+                var allPRs = await fetchPRsForSHAsGraphQL(commitSHAs);
                 editReleaseNotesFile({ items: allPRs });
             } catch (e) {
                 console.log(e);
@@ -256,7 +260,12 @@ async function fetchPRsSinceLastReleaseAndEditReleaseNotes(newRelease, callback)
 
 function editReleaseNotesFile(body) {
     var releaseNotesFile = path.join(__dirname, '..', 'releaseNote.md');
-    var existingReleaseNotes = fs.readFileSync(releaseNotesFile);
+    var existingReleaseNotes = fs.readFileSync(releaseNotesFile).toString();
+    // A release branch's notes start with that release's PR sections; keep only the downloads template.
+    var templateStart = existingReleaseNotes.indexOf('## Agent Downloads');
+    if (templateStart > 0) {
+        existingReleaseNotes = existingReleaseNotes.substring(templateStart);
+    }
     var newPRs = { 'Features': [], 'Bugs': [], 'Misc': [] };
     body.items.forEach(function (item) {
         var category = 'Misc';
@@ -343,10 +352,22 @@ async function main() {
             console.log('Error: You must supply a version');
             process.exit(-1);
         }
+        const sourceBranch = opt.options.branch;
+        if (!/^(?:master|releases\/[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})(?![\s\S])/.test(sourceBranch)) {
+            throw new Error('The source branch must be master or releases/<major>.<minor>.<patch> (each component 0-999).');
+        }
+        if (sourceBranch === `releases/${newRelease}`) {
+            throw new Error('The requested version must differ from the source release branch version.');
+        }
         util.verifyMinimumNodeVersion();
         util.verifyMinimumGitVersion();
         await verifyNewReleaseTagOk(newRelease);
+        const existingBranch = cp.execSync(`${GIT} ls-remote --heads origin refs/heads/releases/${newRelease}`, { encoding: 'utf-8' });
+        if (existingBranch.trim()) {
+            throw new Error(`Release branch releases/${newRelease} already exists.`);
+        }
         checkGitStatus();
+        util.execInForeground(`${GIT} checkout --detach ${opt.options.targetCommitId || `origin/${sourceBranch}`}`, path.join(__dirname, '..'), opt.options.dryrun);
         writeAgentVersionFile(newRelease);
         await fetchPRsSinceLastReleaseAndEditReleaseNotes(newRelease);
         commitAgentChanges(path.join(__dirname, '..'), newRelease);
@@ -358,4 +379,8 @@ async function main() {
     }
 }
 
-main();
+if (require.main === module) {
+    main();
+}
+
+module.exports = { main };
