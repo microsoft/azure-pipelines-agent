@@ -138,6 +138,7 @@ extends:
           - task: NpmAuthenticate@0
             inputs:
               workingFile: .azure-pipelines/scripts/.npmrc
+              adoServiceConnection: agent-feed-collaborator
           - bash: |
               cd ./.azure-pipelines/scripts/
               npm ci --ignore-scripts

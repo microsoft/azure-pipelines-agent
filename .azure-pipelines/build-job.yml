@@ -180,6 +180,7 @@ jobs:
 
   # Set up auth for nuget for when new packages need to be consumed
   - task: NuGetAuthenticate@1
+    adoServiceConnection: agent-feed-collaborator
 
   # Build agent layout
   - script: ${{ variables.devCommand }} layout $(targetFramework) Release ${{ parameters.os }}-${{ parameters.arch }}
