@@ -135,6 +135,10 @@ extends:
           timeoutInMinutes: 300
           steps:
           - template: /.azure-pipelines/get-pat.yml@self
+          - task: UseNode@1
+            displayName: Use Node 24
+            inputs:
+              version: '24.x'
           - task: NpmAuthenticate@0
             inputs:
               workingFile: .azure-pipelines/scripts/.npmrc
