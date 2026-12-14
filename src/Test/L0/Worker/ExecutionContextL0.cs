@@ -1101,6 +1101,62 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker
             }
         }
 
+        [Theory]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        [InlineData(null, true, true)]
+        [InlineData(null, false, false)]
+        [InlineData("host", true, false)]
+        [InlineData("host", false, false)]
+        public void CreateResultAttachmentValidator_IsCreatedOnlyForContainerStepsWithKnobOn(string stepTarget, bool knob, bool expectValidator)
+        {
+            using (TestHostContext hc = CreateTestContext())
+            using (var ec = new Agent.Worker.ExecutionContext())
+            {
+                InitializePathTranslationContext(hc, ec, false, "container", stepTarget, enforceDirectoryContents: false, enforceResultAttachments: knob);
+                Assert.Equal(expectValidator, ec.CreateResultAttachmentValidator() != null);
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void CreateResultAttachmentValidator_IsIndependentOfTheOtherContainerKnobs()
+        {
+            using (TestHostContext hc = CreateTestContext())
+            using (var ec = new Agent.Worker.ExecutionContext())
+            {
+                InitializePathTranslationContext(hc, ec, true, "container", null, enforceDirectoryContents: true, enforceResultAttachments: false);
+                Assert.NotNull(ec.CreateContainmentValidator());
+                Assert.Null(ec.CreateResultAttachmentValidator());
+            }
+
+            using (TestHostContext hc = CreateTestContext())
+            using (var ec = new Agent.Worker.ExecutionContext())
+            {
+                InitializePathTranslationContext(hc, ec, false, "container", null, enforceDirectoryContents: false, enforceResultAttachments: true);
+                Assert.Null(ec.CreateContainmentValidator());
+                Assert.NotNull(ec.CreateResultAttachmentValidator());
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void CreateResultAttachmentValidator_PathsInsideWorkAreAllowedAndOutsideWorkThrow()
+        {
+            using (TestHostContext hc = CreateTestContext())
+            using (var ec = new Agent.Worker.ExecutionContext())
+            {
+                InitializePathTranslationContext(hc, ec, false, "container", null, enforceDirectoryContents: false, enforceResultAttachments: true);
+                string work = hc.GetDirectory(WellKnownDirectory.Work);
+                var validator = ec.CreateResultAttachmentValidator();
+
+                Assert.Equal("file.txt", Path.GetFileName(validator(Path.Combine(work, "file.txt"))));
+                Assert.Throws<InvalidOperationException>(() => validator(Path.Combine(work + "-external", "file.txt")));
+            }
+        }
+
         // Creating symlinks can require elevation on Windows; callers skip the scenario when it is unavailable.
         private static bool TryCreateSymbolicLink(string linkPath, string target, bool isDirectory)
         {
@@ -1233,7 +1289,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker
             bool enforce,
             string jobTarget,
             string stepTarget,
-            bool? enforceDirectoryContents = null)
+            bool? enforceDirectoryContents = null,
+            bool enforceResultAttachments = false)
         {
             ec.Initialize(hc);
             var container = new Pipelines.ContainerResource { Alias = "container" };
@@ -1248,7 +1305,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker
             var variables = new Dictionary<string, VariableValue>
             {
                 ["DistributedTask.Agent.EnforceContainerVsoPathValidation"] = enforce.ToString(),
-                ["DistributedTask.Agent.EnforceContainerDirectoryContentValidation"] = (enforceDirectoryContents ?? enforce).ToString()
+                ["DistributedTask.Agent.EnforceContainerDirectoryContentValidation"] = (enforceDirectoryContents ?? enforce).ToString(),
+                ["DistributedTask.Agent.EnforceContainerResultAttachmentValidation"] = enforceResultAttachments.ToString()
             };
             var jobRequest = new Pipelines.AgentJobRequestMessage(
                 new TaskOrchestrationPlanReference(), new TimelineReference(), Guid.NewGuid(),

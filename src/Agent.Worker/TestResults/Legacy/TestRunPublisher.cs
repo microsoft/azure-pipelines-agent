@@ -93,7 +93,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.LegacyTestResults
             _testResultsServer = HostContext.GetService<ITestResultsServer>();
             _testResultsServer.InitializeServer(connection, executionContext);
             _publisherInputValidator = new PublisherInputValidator(_executionContext);
-            _pathValidator = executionContext.CreateContainmentValidator();
+            _pathValidator = executionContext.CreateResultAttachmentValidator();
             Trace.Leaving();
         }
 

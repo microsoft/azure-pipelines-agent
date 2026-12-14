@@ -50,7 +50,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults
         {
             Trace.Entering();
             _executionContext = context;
-            _pathValidator = context.CreateContainmentValidator();
+            _pathValidator = context.CreateResultAttachmentValidator();
             _projectName = projectName;
             _connection = connection;
             _testRunner = testRunner;

@@ -690,7 +690,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.TestResults
             List<string> warnings;
             var variables = new Variables(hc, new Dictionary<string, VariableValue>(), out warnings);
             _ec.Setup(x => x.Variables).Returns(variables);
-            _ec.Setup(x => x.CreateContainmentValidator()).Returns(containmentValidator);
+            _ec.Setup(x => x.CreateResultAttachmentValidator()).Returns(containmentValidator);
 
             hc.SetSingleton<ITestResultsServer>(_testResultServer.Object);
 
