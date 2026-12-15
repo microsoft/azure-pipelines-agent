@@ -638,10 +638,10 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.LegacyTestResults
                 {
                     // Every attachment upload path (run, result, sub-result, archive) goes through here.
                     // Attachment paths come from the result files, so they must stay inside the container work directory.
-                    string validated = TestResultUtils.ValidateAttachmentPath(_pathValidator, attachment, _executionContext.Warning);
-                    if (validated != null)
+                    // The validator is only an allow/deny gate; the declared path is kept so name and type are unchanged.
+                    if (TestResultUtils.IsAttachmentPathAllowed(_pathValidator, attachment, _executionContext.Warning))
                     {
-                        attachedFiles.Add(validated);
+                        attachedFiles.Add(attachment);
                     }
                 }
             }

@@ -256,7 +256,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults
         }
 
         // Attachment paths are read from the result files, so they must be checked against the container
-        // work directory before the publish library reads them. Mutates the parsed data in place.
+        // work directory before the publish library reads them. Removes blocked paths from the parsed data in place;
+        // allowed paths are left as declared.
         internal static void ValidateAttachmentPaths(Func<string, string> validator, Action<string> warn, IList<TestRunData> testRunData, IList<BuildData> buildData)
         {
             if (validator == null)
@@ -264,14 +265,14 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults
                 return;
             }
 
-            // Returns null for a blocked path.
-            Func<string, string> check = path => TestResultUtils.ValidateAttachmentPath(validator, path, warn);
+            // True when the path is allowed (a blocked path logs a warning).
+            Func<string, bool> isAllowed = path => TestResultUtils.IsAttachmentPathAllowed(validator, path, warn);
 
             if (testRunData != null)
             {
                 foreach (var run in testRunData)
                 {
-                    ValidateRunAttachmentPaths(run, check);
+                    ValidateRunAttachmentPaths(run, isAllowed);
                 }
             }
 
@@ -279,37 +280,26 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults
             {
                 foreach (var build in buildData.Where(b => b?.BuildAttachments != null))
                 {
-                    var allowed = new List<BuildAttachment>();
-                    foreach (var attachment in build.BuildAttachments)
-                    {
-                        string validated = check(attachment?.Filename);
-                        if (validated != null)
-                        {
-                            attachment.Filename = validated;
-                            allowed.Add(attachment);
-                        }
-                    }
-
-                    build.BuildAttachments = allowed;
+                    build.BuildAttachments = build.BuildAttachments.Where(a => isAllowed(a?.Filename)).ToList();
                 }
             }
         }
 
-        private static void ValidateRunAttachmentPaths(TestRunData run, Func<string, string> check)
+        private static void ValidateRunAttachmentPaths(TestRunData run, Func<string, bool> isAllowed)
         {
             if (run == null)
             {
                 return;
             }
 
-            run.AttachmentsFilePathList = FilterPaths(run.AttachmentsFilePathList, check);
+            run.AttachmentsFilePathList = FilterPaths(run.AttachmentsFilePathList, isAllowed);
 
             if (run.TestResults != null)
             {
                 foreach (var result in run.TestResults.Where(r => r != null))
                 {
-                    ValidateAttachmentData(result.AttachmentData, check);
-                    ValidateSubResultAttachmentPaths(result.TestCaseSubResultData, check);
+                    ValidateAttachmentData(result.AttachmentData, isAllowed);
+                    ValidateSubResultAttachmentPaths(result.TestCaseSubResultData, isAllowed);
                 }
             }
 
@@ -317,12 +307,12 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults
             {
                 foreach (var retry in run.Retries)
                 {
-                    ValidateRunAttachmentPaths(retry, check);
+                    ValidateRunAttachmentPaths(retry, isAllowed);
                 }
             }
         }
 
-        private static void ValidateSubResultAttachmentPaths(List<TestCaseSubResultData> subResults, Func<string, string> check)
+        private static void ValidateSubResultAttachmentPaths(List<TestCaseSubResultData> subResults, Func<string, bool> isAllowed)
         {
             if (subResults == null)
             {
@@ -331,22 +321,23 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults
 
             foreach (var subResult in subResults.Where(s => s != null))
             {
-                ValidateAttachmentData(subResult.AttachmentData, check);
-                ValidateSubResultAttachmentPaths(subResult.SubResultData, check);
+                ValidateAttachmentData(subResult.AttachmentData, isAllowed);
+                ValidateSubResultAttachmentPaths(subResult.SubResultData, isAllowed);
             }
         }
 
-        private static void ValidateAttachmentData(AttachmentData attachmentData, Func<string, string> check)
+        private static void ValidateAttachmentData(AttachmentData attachmentData, Func<string, bool> isAllowed)
         {
             if (attachmentData != null)
             {
-                attachmentData.AttachmentsFilePathList = FilterPaths(attachmentData.AttachmentsFilePathList, check);
+                attachmentData.AttachmentsFilePathList = FilterPaths(attachmentData.AttachmentsFilePathList, isAllowed);
             }
         }
 
-        private static List<string> FilterPaths(IEnumerable<string> paths, Func<string, string> check)
+        private static List<string> FilterPaths(IEnumerable<string> paths, Func<string, bool> isAllowed)
         {
-            return paths?.Select(check).Where(p => p != null).ToList();
+            // Keep the declared path: the publish library derives the attachment name and type from it.
+            return paths?.Where(isAllowed).ToList();
         }
 
         private TestDataProvider ParseTestResultsFile(TestRunContext runContext, List<string> testResultFiles)

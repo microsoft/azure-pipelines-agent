@@ -283,12 +283,12 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.TestResults
 
             TestDataPublisher.ValidateAttachmentPaths(validator, warnings.Add, new List<TestRunData> { run }, new List<BuildData> { build });
 
-            Assert.Equal(new[] { "canonical_in_run" }, run.AttachmentsFilePathList);
-            Assert.Equal(new[] { "canonical_in_result" }, run.TestResults[0].AttachmentData.AttachmentsFilePathList);
-            Assert.Equal(new[] { "canonical_in_sub" }, subResult.AttachmentData.AttachmentsFilePathList);
+            Assert.Equal(new[] { "in_run" }, run.AttachmentsFilePathList);
+            Assert.Equal(new[] { "in_result" }, run.TestResults[0].AttachmentData.AttachmentsFilePathList);
+            Assert.Equal(new[] { "in_sub" }, subResult.AttachmentData.AttachmentsFilePathList);
             Assert.Empty(subResult.SubResultData[0].AttachmentData.AttachmentsFilePathList);
             Assert.Empty(retry.AttachmentsFilePathList);
-            Assert.Equal(new[] { "canonical_in_build" }, build.BuildAttachments.Select(a => a.Filename));
+            Assert.Equal(new[] { "in_build" }, build.BuildAttachments.Select(a => a.Filename));
             Assert.Equal(6, warnings.Count);
         }
 

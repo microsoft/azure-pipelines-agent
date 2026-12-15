@@ -273,6 +273,32 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.TestResults
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "PublishTestResults")]
+        public void AllowedAttachmentIsReadAndNamedFromDeclaredPath()
+        {
+            File.WriteAllText("link.coverage", "declared-content");
+            try
+            {
+                // The validator result is only an allow/deny gate; the resolved path is not used for the upload.
+                SetupMocks(path => path == "link.coverage" ? "somewhere-else.dat" : path);
+                ResetValues();
+
+                _testRunData = _publisher.ReadResultsFromFile(_testRunContext, "filepath");
+                _testRunData.Attachments = new string[] { "link.coverage" };
+                _publisher.EndTestRunAsync(_testRunData, 1).Wait();
+
+                Assert.Equal("link.coverage", _attachmentRequestModel.FileName);
+                Assert.Equal(AttachmentType.CodeCoverage.ToString(), _attachmentRequestModel.AttachmentType);
+                Assert.Equal("declared-content", System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(_attachmentRequestModel.Stream)));
+            }
+            finally
+            {
+                File.Delete("link.coverage");
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "PublishTestResults")]
         public void AddResultsWithAttachmentsCallsRightApi()
         {
             SetupMocks();

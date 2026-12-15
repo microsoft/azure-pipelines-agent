@@ -14,24 +14,25 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults.Utils
     {
         /// <summary>
         /// Checks an attachment path read from a result file against the container work directory.
-        /// Returns the resolved path to open, or null (after a warning) when it is outside the work directory.
-        /// A null validator means validation does not apply and the path is returned unchanged.
+        /// Returns false (after a warning) when it is outside the work directory. A null validator means
+        /// validation does not apply. The declared path stays in use, so attachment name and type are unchanged.
         /// </summary>
-        public static string ValidateAttachmentPath(Func<string, string> validator, string path, Action<string> warn)
+        public static bool IsAttachmentPathAllowed(Func<string, string> validator, string path, Action<string> warn)
         {
             if (validator == null || string.IsNullOrEmpty(path))
             {
-                return path;
+                return true;
             }
 
             try
             {
-                return validator(path);
+                validator(path);
+                return true;
             }
             catch (InvalidOperationException ex)
             {
                 warn?.Invoke(ex.Message);
-                return null;
+                return false;
             }
         }
 
