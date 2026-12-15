@@ -134,10 +134,12 @@ extends:
               targetFramework: ${{ parameters.targetFramework }}
           timeoutInMinutes: 300
           steps:
-          - template: /.azure-pipelines/get-pat.yml@self
           - task: NpmAuthenticate@0
+            displayName: Setup auth for npm
             inputs:
               workingFile: .azure-pipelines/scripts/.npmrc
+              workloadIdentityServiceConnection: agent-feed-collaborator
+              feedUrl: https://pkgs.dev.azure.com/artifacts-public/AzurePipelines/_packaging/agent/npm/registry/
           - bash: |
               cd ./.azure-pipelines/scripts/
               npm ci --ignore-scripts
@@ -199,23 +201,23 @@ extends:
   
   # Windows (ARM64)
       - ${{ if parameters.win_arm64 }}:
-          - template: /.azure-pipelines/build-jobs.yml@self
-            parameters:
-              jobName: build_windows_arm64
-              displayName: Windows (ARM64)
-              pool:
-                name: 1ES-ABTT-Shared-Pool
-                image: abtt-windows-2022
-                os: windows
-              os: win
-              arch: arm64
-              branch: ${{ parameters.branch }}
-              unitTests: false
-              functionalTests: false
-              sign: ${{ parameters.sign }}
-              publishArtifacts: ${{ parameters.publishArtifacts }}
-              buildAlternatePackage: ${{ parameters.buildAlternatePackage }}
-              targetFramework: ${{ parameters.targetFramework }}
+        - template: /.azure-pipelines/build-jobs.yml@self
+          parameters:
+            jobName: build_windows_arm64
+            displayName: Windows (ARM64)
+            pool:
+              name: 1ES-ABTT-Shared-Pool
+              image: abtt-windows-2022
+              os: windows
+            os: win
+            arch: arm64
+            branch: ${{ parameters.branch }}
+            unitTests: false
+            functionalTests: false
+            sign: ${{ parameters.sign }}
+            publishArtifacts: ${{ parameters.publishArtifacts }}
+            buildAlternatePackage: ${{ parameters.buildAlternatePackage }}
+            targetFramework: ${{ parameters.targetFramework }}
 
   # Linux (x64)
       - ${{ if parameters.linux_x64 }}:
