@@ -433,12 +433,10 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Handlers
             string workingDirectory,
             IExecutionContext context)
         {
-            context.Debug("Starting args env var substitution expansion");
             var (expandedArgs, envExpandTelemetry) = ExpandCmdEnv(inputArgs, environment, expandEnvVarSubstitution: true, workingDirectory);
-            context.Debug($"Expanded args={expandedArgs}");
-
             var (sanitizedArgs, sanitizationTelemetry) = CmdArgsSanitizer.SanitizeArguments(expandedArgs);
             bool isValid = sanitizedArgs == expandedArgs;
+            context.Debug($"Env var substitution check: valid='{isValid}', substitutions='{envExpandTelemetry.EnvVarSubstitutionsExpanded}'");
 
             var telemetry = new Dictionary<string, object>
             {
