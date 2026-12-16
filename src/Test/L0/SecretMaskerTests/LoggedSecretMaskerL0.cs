@@ -205,6 +205,25 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "SecretMasker")]
+        public void OssLoggedSecretMasker_MaskHintThrows_ReportsOriginAndIndexWithinOrigin()
+        {
+            using var ossMasker = new OssSecretMasker();
+            using var lsm = LoggedSecretMasker.Create(ossMasker);
+            lsm.AddRegex("url[0-9]+", origin: "HostContext_UrlSecretPattern");
+            lsm.AddRegex("hint[0-9]+", origin: "Worker_AddingMaskHint");
+            ossMasker.AddRegexPattern(new ThrowingPattern(), origin: "Worker_AddingMaskHint");
+
+            Assert.Equal("***", lsm.MaskSecrets("BOOM1"));
+
+            Dictionary<string, string> eventData = null;
+            lsm.PublishMaskingFailureTelemetry((_, data) => eventData = data);
+
+            Assert.Equal("Worker_AddingMaskHint#2", eventData["FailingPatterns"]);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "SecretMasker")]
         public void OssLoggedSecretMasker_NoMaskingFailures_DoesNotPublishFailureTelemetry()
         {
             using var lsm = CreateSecretMasker();

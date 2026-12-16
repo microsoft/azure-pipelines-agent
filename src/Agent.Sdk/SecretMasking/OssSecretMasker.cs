@@ -34,7 +34,7 @@ public sealed class OssSecretMasker : IRawSecretMasker
     // never contain pattern text, which may itself embed a secret.
     private readonly List<(RegexPattern Pattern, string Label)> _patterns = new();
     private readonly object _patternsLock = new();
-    private int _maskHintCount;
+    private readonly Dictionary<string, int> _regexCountByOrigin = new(StringComparer.Ordinal);
 
     // Failure data is collected regardless of telemetry opt-in and written
     // during read operations, hence interlocked/concurrent state.
@@ -66,6 +66,11 @@ public sealed class OssSecretMasker : IRawSecretMasker
 
     public void AddRegex(string pattern)
     {
+        AddRegex(pattern, origin: null);
+    }
+
+    internal void AddRegex(string pattern, string origin)
+    {
         // NOTE: This code path is used for regexes sent to the agent via
         // `AgentJobRequestMessage.MaskHints`. The regexes are effectively
         // arbitrary from our perspective at this layer and therefore we cannot
@@ -79,12 +84,22 @@ public sealed class OssSecretMasker : IRawSecretMasker
             patternMetadata: DetectionMetadata.None,
             regexOptions: RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
 
+        AddRegexPattern(regexPattern, origin);
+    }
+
+    internal void AddRegexPattern(RegexPattern regexPattern, string origin)
+    {
         _secretMasker.AddRegex(regexPattern);
 
+        // Label is '<origin>#<N>' where N is the 1-based position among regexes
+        // added with the same origin, e.g. 'Worker_AddingMaskHint#2' is the
+        // second regex-type mask hint in the job message.
+        string key = string.IsNullOrEmpty(origin) ? "MaskHint" : origin;
         lock (_patternsLock)
         {
-            _maskHintCount++;
-            _patterns.Add((regexPattern, $"MaskHint#{_maskHintCount}"));
+            _regexCountByOrigin.TryGetValue(key, out int count);
+            _regexCountByOrigin[key] = ++count;
+            _patterns.Add((regexPattern, $"{key}#{count}"));
         }
     }
 
@@ -184,8 +199,9 @@ public sealed class OssSecretMasker : IRawSecretMasker
             { "Version", SecretMasker.Version.ToString() },
             { "MaskingFailures", failures.ToString(CultureInfo.InvariantCulture) },
 
-            // Labels (rule 'Id.Name' or 'MaskHint#N') of patterns that threw
-            // when re-run individually. Never pattern text or input.
+            // Labels of patterns that threw when re-run individually: built-in
+            // rules as 'Id.Name', regexes as '<origin>#<N>'. Never pattern
+            // text or input.
             { "FailingPatterns", DrainSorted(_failingPatterns) },
             { "ExceptionTypes", DrainSorted(_exceptionTypes) },
         };
