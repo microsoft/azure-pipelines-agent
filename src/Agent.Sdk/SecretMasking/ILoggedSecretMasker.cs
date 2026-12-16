@@ -55,5 +55,15 @@ namespace Agent.Sdk.SecretMasking
         /// Callback to publish the telemetry data.
         /// </param>
         void StopAndPublishTelemetry(int maxCorrelatingIdsPerEvent, PublishSecretMaskerTelemetryAction publishAction);
+
+        /// <summary>
+        /// Publish a single event summarizing masking failures (count,
+        /// failing pattern labels and exception types) since the last call.
+        /// </summary>
+        /// <remarks>
+        /// Independent of <see cref="StartTelemetry"/>. Does nothing if there
+        /// were no failures or <see cref="LegacySecretMasker"/> is being used.
+        /// </remarks>
+        void PublishMaskingFailureTelemetry(PublishSecretMaskerTelemetryAction publishAction);
     }
 }

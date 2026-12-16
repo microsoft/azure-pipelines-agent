@@ -616,7 +616,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
                     context.Start();
                     context.Section(StringUtil.Loc("StepStarting", StringUtil.Loc("FinalizeJob")));
 
-                    PublishSecretMaskerTelemetryIfOptedIn(jobContext);
+                    PublishSecretMaskerTelemetry(jobContext);
 
                     // Wait for agent log plugin process exits
                     var logPlugin = HostContext.GetService<IAgentLogPlugin>();
@@ -860,24 +860,27 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
         private const int _maxSecretMaskerTelemetryCorrelationEvents = 5;
         private const int _maxSecretMaskerTelemetryUniqueCorrelationIds = _maxCorrelatingIdsPerSecretMaskerTelemetryEvent * _maxSecretMaskerTelemetryCorrelationEvents;
 
-        private void PublishSecretMaskerTelemetryIfOptedIn(IExecutionContext jobContext)
+        private void PublishSecretMaskerTelemetry(IExecutionContext jobContext)
         {
             try
             {
+                string jobId = jobContext?.Variables?.System_JobId?.ToString() ?? string.Empty;
+                string planId = jobContext?.Variables?.System_PlanId?.ToString() ?? string.Empty;
+                ILoggedSecretMasker masker = jobContext.GetHostContext().SecretMasker;
+                PublishSecretMaskerTelemetryAction publish = (feature, data) =>
+                {
+                    data["JobId"] = jobId;
+                    data["PlanId"] = planId;
+                    PublishTelemetry(jobContext, data, feature);
+                };
+
+                // Masking failures are always reported: they mean log output
+                // was fully redacted and the cause needs to be found.
+                masker.PublishMaskingFailureTelemetry(publish);
+
                 if (AgentKnobs.SendSecretMaskerTelemetry.GetValue(jobContext).AsBoolean())
                 {
-                    string jobId = jobContext?.Variables?.System_JobId?.ToString() ?? string.Empty;
-                    string planId = jobContext?.Variables?.System_PlanId?.ToString() ?? string.Empty;
-                    ILoggedSecretMasker masker = jobContext.GetHostContext().SecretMasker;
-
-                    masker.StopAndPublishTelemetry(
-                        _maxCorrelatingIdsPerSecretMaskerTelemetryEvent,
-                        (feature, data) =>
-                        {
-                            data["JobId"] = jobId;
-                            data["PlanId"] = planId;
-                            PublishTelemetry(jobContext, data, feature);
-                        });
+                    masker.StopAndPublishTelemetry(_maxCorrelatingIdsPerSecretMaskerTelemetryEvent, publish);
                 }
             }
             catch (Exception ex)

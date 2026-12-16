@@ -152,6 +152,11 @@ namespace Agent.Sdk.SecretMasking
             (_secretMasker as OssSecretMasker)?.StopAndPublishTelemetry(publishAction, maxDetectionsPerEvent);
         }
 
+        public void PublishMaskingFailureTelemetry(PublishSecretMaskerTelemetryAction publishAction)
+        {
+            (_secretMasker as OssSecretMasker)?.PublishMaskingFailureTelemetry(publishAction);
+        }
+
         protected virtual void Dispose(bool disposing)
         {
             if (disposing)

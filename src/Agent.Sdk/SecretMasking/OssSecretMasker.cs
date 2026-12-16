@@ -13,14 +13,46 @@ namespace Agent.Sdk.SecretMasking;
 
 public sealed class OssSecretMasker : IRawSecretMasker
 {
+    /// <summary>
+    /// Returned in place of the entire input when masking throws, because the
+    /// input cannot be proven free of secrets.
+    /// </summary>
+    internal const string FailedMaskingRedaction = "***";
+
+    /// <summary>
+    /// Re-running every pattern to find the failing one is expensive, so only
+    /// the first few failures are probed. Later failures are still counted.
+    /// </summary>
+    internal const int MaxFailureProbes = 5;
+
+    private const int MaxFailureTelemetryEntries = 10;
+
     private SecretMasker _secretMasker;
     private Telemetry _telemetry;
+
+    // Patterns paired with a label that is safe to send in telemetry. Labels
+    // never contain pattern text, which may itself embed a secret.
+    private readonly List<(RegexPattern Pattern, string Label)> _patterns = new();
+    private readonly object _patternsLock = new();
+    private int _maskHintCount;
+
+    // Failure data is collected regardless of telemetry opt-in and written
+    // during read operations, hence interlocked/concurrent state.
+    private readonly ConcurrentDictionary<string, byte> _failingPatterns = new();
+    private readonly ConcurrentDictionary<string, byte> _exceptionTypes = new();
+    private long _maskingFailures;
+    private int _failureProbes;
 
     public OssSecretMasker(IEnumerable<RegexPattern> patterns = null)
     {
         _secretMasker = new SecretMasker(patterns,
                                          generateCorrelatingIds: true,
                                          defaultRegexRedactionToken: "***");
+
+        foreach (RegexPattern pattern in patterns ?? Array.Empty<RegexPattern>())
+        {
+            _patterns.Add((pattern, $"{pattern.Id}.{pattern.Name}"));
+        }
     }
 
     /// <summary>
@@ -48,6 +80,12 @@ public sealed class OssSecretMasker : IRawSecretMasker
             regexOptions: RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
 
         _secretMasker.AddRegex(regexPattern);
+
+        lock (_patternsLock)
+        {
+            _maskHintCount++;
+            _patterns.Add((regexPattern, $"MaskHint#{_maskHintCount}"));
+        }
     }
 
     public void AddValue(string test)
@@ -75,10 +113,92 @@ public sealed class OssSecretMasker : IRawSecretMasker
             _telemetry?.ProcessInput(input);
             return _secretMasker.MaskSecrets(input, _telemetry?.ProcessDetection);
         }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // The masker could not run to completion, so nothing in the input
+            // can be emitted safely.
+            RecordMaskingFailure(ex, input);
+            return FailedMaskingRedaction;
+        }
         finally
         {
             _secretMasker.SyncObject.ExitReadLock();
         }
+    }
+
+    private void RecordMaskingFailure(Exception ex, string input)
+    {
+        Interlocked.Increment(ref _maskingFailures);
+        TryAddCapped(_exceptionTypes, ex.GetType().FullName);
+
+        if (Interlocked.Increment(ref _failureProbes) > MaxFailureProbes)
+        {
+            return;
+        }
+
+        (RegexPattern Pattern, string Label)[] patterns;
+        lock (_patternsLock)
+        {
+            patterns = _patterns.ToArray();
+        }
+
+        foreach (var (pattern, label) in patterns)
+        {
+            try
+            {
+                using var probe = new SecretMasker(new[] { pattern }, generateCorrelatingIds: false);
+                probe.MaskSecrets(input);
+            }
+            catch (Exception probeEx) when (probeEx is not OutOfMemoryException)
+            {
+                TryAddCapped(_failingPatterns, label);
+            }
+        }
+    }
+
+    private static void TryAddCapped(ConcurrentDictionary<string, byte> set, string value)
+    {
+        if (set.Count < MaxFailureTelemetryEntries)
+        {
+            set.TryAdd(value, 0);
+        }
+    }
+
+    /// <summary>
+    /// Publishes a single 'SecretMaskerFailure' event summarizing every
+    /// masking failure since the last call, then resets. Does nothing if no
+    /// failures occurred. Unlike <see cref="StopAndPublishTelemetry"/>, this
+    /// does not require telemetry to have been started.
+    /// </summary>
+    public void PublishMaskingFailureTelemetry(PublishSecretMaskerTelemetryAction publishAction)
+    {
+        long failures = Interlocked.Exchange(ref _maskingFailures, 0);
+        if (failures == 0)
+        {
+            return;
+        }
+
+        Interlocked.Exchange(ref _failureProbes, 0);
+        var data = new Dictionary<string, string>
+        {
+            { "Version", SecretMasker.Version.ToString() },
+            { "MaskingFailures", failures.ToString(CultureInfo.InvariantCulture) },
+
+            // Labels (rule 'Id.Name' or 'MaskHint#N') of patterns that threw
+            // when re-run individually. Never pattern text or input.
+            { "FailingPatterns", DrainSorted(_failingPatterns) },
+            { "ExceptionTypes", DrainSorted(_exceptionTypes) },
+        };
+
+        publishAction("SecretMaskerFailure", data);
+    }
+
+    private static string DrainSorted(ConcurrentDictionary<string, byte> set)
+    {
+        var values = new List<string>(set.Keys);
+        set.Clear();
+        values.Sort(StringComparer.Ordinal);
+        return string.Join(",", values);
     }
 
     public void StartTelemetry(int maxUniqueCorrelatingIds)

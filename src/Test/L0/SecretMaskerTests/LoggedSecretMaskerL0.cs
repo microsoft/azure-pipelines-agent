@@ -162,6 +162,69 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
             Assert.True(0.0 <= double.Parse(overallData["ElapsedMaskingTimeInMilliseconds"], CultureInfo.InvariantCulture));
             Assert.Equal(maxEventsExceeded.ToString(CultureInfo.InvariantCulture), overallData["CorrelationDataIsIncomplete"]);
         }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "SecretMasker")]
+        public void OssLoggedSecretMasker_MaskingThrows_RedactsWholeInputAndPublishesFailureOnce()
+        {
+            var healthyPattern = new RegexPattern(id: "TEST002/001",
+                                                  name: "HealthyPattern",
+                                                  label: "a test",
+                                                  DetectionMetadata.None,
+                                                  pattern: "HEALTHY[0-9]+");
+
+            using var ossMasker = new OssSecretMasker(new[] { new ThrowingPattern(), healthyPattern });
+            using var lsm = LoggedSecretMasker.Create(ossMasker);
+            lsm.AddRegex("hint[0-9]+", origin: "test");
+            lsm.AddValue("secretvalue", origin: "test");
+
+            int failures = OssSecretMasker.MaxFailureProbes + 2;
+            for (int i = 0; i < failures; i++)
+            {
+                Assert.Equal("***", lsm.MaskSecrets($"secretvalue BOOM{i} HEALTHY1 hint1"));
+            }
+
+            Assert.Equal("ok *** *** ***", lsm.MaskSecrets("ok secretvalue HEALTHY1 hint1"));
+
+            var telemetry = new List<(string Feature, Dictionary<string, string> Data)>();
+            lsm.PublishMaskingFailureTelemetry((feature, data) => telemetry.Add((feature, data)));
+
+            var (eventFeature, eventData) = Assert.Single(telemetry);
+            Assert.Equal("SecretMaskerFailure", eventFeature);
+            Assert.Equal(Microsoft.Security.Utilities.SecretMasker.Version.ToString(), eventData["Version"]);
+            Assert.Equal(failures.ToString(CultureInfo.InvariantCulture), eventData["MaskingFailures"]);
+            Assert.Equal("TEST001/001.ThrowingPattern", eventData["FailingPatterns"]);
+            Assert.Equal(typeof(InvalidOperationException).FullName, eventData["ExceptionTypes"]);
+            Assert.DoesNotContain("BOOM", string.Join(",", eventData.Values));
+            Assert.DoesNotContain("secretvalue", string.Join(",", eventData.Values));
+
+            lsm.PublishMaskingFailureTelemetry((_, _) => Assert.True(false, "Failures should only be published once."));
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "SecretMasker")]
+        public void OssLoggedSecretMasker_NoMaskingFailures_DoesNotPublishFailureTelemetry()
+        {
+            using var lsm = CreateSecretMasker();
+            lsm.AddValue("secretvalue", origin: "test");
+            Assert.Equal("x *** y", lsm.MaskSecrets("x secretvalue y"));
+            lsm.PublishMaskingFailureTelemetry((_, _) => Assert.True(false, "This should not be called."));
+        }
+
+        private sealed class ThrowingPattern : RegexPattern
+        {
+            public ThrowingPattern()
+                : base(id: "TEST001/001", name: "ThrowingPattern", label: "a test", DetectionMetadata.None, pattern: "BOOM[0-9]+")
+            {
+            }
+
+            public override Tuple<string, string> GetMatchIdAndName(string match)
+            {
+                throw new InvalidOperationException($"Simulated masker failure on {match}");
+            }
+        }
     }
 
     public class LegacyLoggedSecretMaskerL0 : LoggedSecretMaskerL0
@@ -219,6 +282,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
             using var lsm = CreateSecretMasker();
             lsm.StartTelemetry(maxUniqueCorrelatingIds: 1); // no-op: legacy VSO masker does not support telemetry. 
             lsm.StopAndPublishTelemetry(maxCorrelatingIdsPerEvent: 1, (_, _) => Assert.True(false, "This should not be called."));
+            lsm.PublishMaskingFailureTelemetry((_, _) => Assert.True(false, "This should not be called."));
         }
     }
 
