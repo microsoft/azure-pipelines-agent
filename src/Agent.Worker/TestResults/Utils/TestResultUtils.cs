@@ -3,6 +3,7 @@
 
 using Agent.Sdk.Knob;
 using System;
+using System.IO;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
 using Microsoft.TeamFoundation.TestClient.PublishTestResults;
@@ -26,10 +27,11 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults.Utils
 
             try
             {
-                validator(path);
+                // File APIs normalize ".." textually before opening, so validate the path as it will be opened.
+                validator(Path.GetFullPath(path));
                 return true;
             }
-            catch (InvalidOperationException ex)
+            catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException || ex is NotSupportedException || ex is IOException)
             {
                 warn?.Invoke(ex.Message);
                 return false;

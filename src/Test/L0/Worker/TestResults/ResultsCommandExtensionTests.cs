@@ -12,6 +12,7 @@ using Microsoft.VisualStudio.Services.WebPlatform;
 using Moq;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -248,7 +249,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.TestResults
         {
             var warnings = new List<string>();
             Func<string, string> validator =
-                path => path.StartsWith("outside") ? throw new InvalidOperationException(path) : "canonical_" + path;
+                path => Path.GetFileName(path).StartsWith("outside") ? throw new InvalidOperationException(path) : "canonical_" + path;
 
             var subResult = new TestCaseSubResultData
             {

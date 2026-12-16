@@ -222,7 +222,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.TestResults
             File.WriteAllText("blocked.txt", "secret");
             try
             {
-                SetupMocks(path => path == "blocked.txt" ? throw new InvalidOperationException("outside work directory") : path);
+                SetupMocks(path => Path.GetFileName(path) == "blocked.txt" ? throw new InvalidOperationException("outside work directory") : path);
 
                 _testRunData = _publisher.ReadResultsFromFile(_testRunContext, "filepath");
                 _publisher.StartTestRunAsync(_testRunData).Wait();
@@ -254,7 +254,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.TestResults
             File.WriteAllText("blocked.txt", "secret");
             try
             {
-                SetupMocks(path => path == "blocked.txt" ? throw new InvalidOperationException("outside work directory") : path);
+                SetupMocks(path => Path.GetFileName(path) == "blocked.txt" ? throw new InvalidOperationException("outside work directory") : path);
                 ResetValues();
 
                 _testRunData = _publisher.ReadResultsFromFile(_testRunContext, "filepath");
@@ -279,7 +279,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.TestResults
             try
             {
                 // The validator result is only an allow/deny gate; the resolved path is not used for the upload.
-                SetupMocks(path => path == "link.coverage" ? "somewhere-else.dat" : path);
+                SetupMocks(path => Path.GetFileName(path) == "link.coverage" ? "somewhere-else.dat" : path);
                 ResetValues();
 
                 _testRunData = _publisher.ReadResultsFromFile(_testRunContext, "filepath");
