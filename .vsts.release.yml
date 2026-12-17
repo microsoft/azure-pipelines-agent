@@ -217,11 +217,11 @@ extends:
             npm ci
 
             npm test
-            node createReleaseBranch.js "$AGENT_VERSION" --branch="$SOURCE_BRANCH" --derivedFrom=${{ parameters.derivedFrom }} --targetCommitId=$(Build.SourceVersion)
+            node createReleaseBranch.js "$RELEASE_TARGET_VERSION" --branch="$SOURCE_BRANCH" --derivedFrom=${{ parameters.derivedFrom }} --targetCommitId=$(Build.SourceVersion)
           env:
             EDITOR: cat
             PAT: $(GithubToken)
-            AGENT_VERSION: $(AgentVersion)
+            RELEASE_TARGET_VERSION: $(AgentVersion)
             SOURCE_BRANCH: $(SourceBranch)
           displayName: Push release branch to GitHub
 
