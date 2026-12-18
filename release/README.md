@@ -29,6 +29,11 @@ support changes onto it.
 **Build Stage Only** still allows building non-release branches without creating
 a release. CI and PR validation retain their synthetic test-release behavior.
 
+Select **Skip GitHub release creation** to skip publishing the GitHub prerelease
+and its `assets.json` attachment. It is off by default. The release branch and
+Azure Blob package uploads are unchanged. The pipeline still opens Azure DevOps
+rollout PRs unless **Release only for GitHub** is also selected.
+
 Run the `createReleaseBranch.js` regression tests with Node.js 24+:
 
 ```shell
