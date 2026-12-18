@@ -29,9 +29,8 @@ parameters:
   type: string
   default: net10.0
   values:
-  - net8.0
   - net10.0
-  
+
 - name: derivedFrom
   type: string
   displayName: Derived From Version
@@ -492,5 +491,5 @@ extends:
             displayName: Create PRs in AzureDevOps and ConfigChange
             env:
               USERNAME: $(User)
-              PAT: $(ACCESS_TOKEN)
+              AZURE_DEVOPS_ACCESS_TOKEN: $(ACCESS_TOKEN)
               USEREMAIL: $(Email)
