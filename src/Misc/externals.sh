@@ -26,7 +26,7 @@ NODE20_VERSION="20.20.2"
 NODE24_VERSION="24.24.0"
 MINGIT_VERSION="2.56.1.2"
 
-LFS_VERSION="3.7.1"
+LFS_VERSION="3.8.1"
 
 get_abs_path() {
   # exploits the fact that pwd will print abs path when no args
