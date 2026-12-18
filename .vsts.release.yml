@@ -55,6 +55,11 @@ parameters:
   default: false
   displayName: Release only for GitHub
 
+- name: skipGitHubRelease
+  type: boolean
+  default: false
+  displayName: Skip GitHub release creation
+
 - name: testProxyAgent
   type: boolean
   default: true
@@ -213,11 +218,11 @@ extends:
             npm ci
 
             npm test
-            node createReleaseBranch.js "$AGENT_VERSION" --branch="$SOURCE_BRANCH" --derivedFrom=${{ parameters.derivedFrom }} --targetCommitId=$(Build.SourceVersion)
+            node createReleaseBranch.js "$RELEASE_TARGET_VERSION" --branch="$SOURCE_BRANCH" --derivedFrom=${{ parameters.derivedFrom }} --targetCommitId=$(Build.SourceVersion)
           env:
             EDITOR: cat
             PAT: $(GithubToken)
-            AGENT_VERSION: $(AgentVersion)
+            RELEASE_TARGET_VERSION: $(AgentVersion)
             SOURCE_BRANCH: $(SourceBranch)
           displayName: Push release branch to GitHub
 
@@ -373,6 +378,7 @@ extends:
               Invoke-RestMethod @assetsParams
             displayName: Create agent release on Github
             name: create_github_release
+            condition: and(succeeded(), not(${{ parameters.skipGitHubRelease }}))
 
           # Delete test agent release
           - powershell: |
@@ -391,7 +397,7 @@ extends:
               $releaseDeleted = Invoke-RestMethod @releaseParams
               Write-Host $releaseDeleted.Id
             displayName: Delete test agent release from Github
-            condition: and(succeeded(), eq(variables.IsTestRun, 'True'))
+            condition: and(succeeded(), eq(variables.IsTestRun, 'True'), not(${{ parameters.skipGitHubRelease }}))
 
       - stage: Cleanup_Release_Branch
         displayName: Cleanup Release Branch
