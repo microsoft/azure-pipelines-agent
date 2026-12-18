@@ -344,6 +344,13 @@ namespace Agent.Plugins.PipelineArtifact
                 throw new InvalidOperationException($"Build type '{buildType}' is not recognized.");
             }
 
+            if (!string.IsNullOrEmpty(downloadParameters.ArtifactName) &&
+                AgentKnobs.EnableArtifactNameValidation.GetValue(context).AsBoolean() &&
+                !PipelineArtifactPathHelper.IsValidArtifactName(downloadParameters.ArtifactName, useStrictValidation: true))
+            {
+                throw new ArgumentException(StringUtil.Loc("ArtifactNameIsNotValidWithStrictValidation", downloadParameters.ArtifactName));
+            }
+
             string fullPath = this.CreateDirectoryIfDoesntExist(targetPath);
 
             DownloadOptions downloadOptions;

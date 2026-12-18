@@ -848,7 +848,8 @@ namespace Agent.Plugins.Repository
                     // Apply credentials to checkout if either feature flag condition was satisfied
                     if (shouldAddCredentials)
                     {
-                        additionalCheckoutArgs.Add(args);
+                        string checkoutArgs = ComposeAuthorityScopedGitArgs(executionContext, gitCommandManager, repositoryUrl, username, password, useBearerAuthType);
+                        additionalCheckoutArgs.Add(checkoutArgs);
                     }
                 }
                 else
@@ -952,9 +953,7 @@ namespace Agent.Plugins.Repository
                     bool lfsSupportAuthHeader = GitLfsSupportUseAuthHeader(executionContext, gitCommandManager);
                     if (lfsSupportAuthHeader)
                     {
-                        string authorityUrl = repositoryUrl.AbsoluteUri.Replace(repositoryUrl.PathAndQuery, string.Empty);
-                        string configKey = $"http.{authorityUrl}.extraheader";
-                        string lfsFetchArgs = ComposeGitArgs(executionContext, gitCommandManager, configKey, username, password, useBearerAuthType);
+                        string lfsFetchArgs = ComposeAuthorityScopedGitArgs(executionContext, gitCommandManager, repositoryUrl, username, password, useBearerAuthType);
                         additionalLfsFetchArgs.Add(lfsFetchArgs);
                     }
                     else
@@ -1121,9 +1120,7 @@ namespace Agent.Plugins.Repository
                 {
                     if (gitSupportAuthHeader)
                     {
-                        string authorityUrl = repositoryUrl.AbsoluteUri.Replace(repositoryUrl.PathAndQuery, string.Empty);
-                        string configKey = $"http.{authorityUrl}.extraheader";
-                        string submoduleUpdateArgs = ComposeGitArgs(executionContext, gitCommandManager, configKey, username, password, useBearerAuthType);
+                        string submoduleUpdateArgs = ComposeAuthorityScopedGitArgs(executionContext, gitCommandManager, repositoryUrl, username, password, useBearerAuthType);
                         additionalSubmoduleUpdateArgs.Add(submoduleUpdateArgs);
                     }
 
@@ -1969,6 +1966,18 @@ namespace Agent.Plugins.Repository
             }
 
             return refName;
+        }
+
+        private string ComposeAuthorityScopedGitArgs(AgentTaskPluginExecutionContext executionContext,
+            GitCliManager gitCommandManager,
+            Uri repositoryUrl,
+            string username,
+            string password,
+            bool useBearerAuthType)
+        {
+            string authorityUrl = repositoryUrl.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped);
+            string configKey = $"http.{authorityUrl}.extraheader";
+            return ComposeGitArgs(executionContext, gitCommandManager, configKey, username, password, useBearerAuthType);
         }
 
         private string ComposeGitArgs(AgentTaskPluginExecutionContext executionContext,

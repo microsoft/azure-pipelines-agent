@@ -26,15 +26,9 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.NodeVersionStrategies
         public NodeRunnerInfo CanHandle(TaskContext context, IExecutionContext executionContext, GlibcCompatibilityInfo glibcInfo)
         {
             bool useNode24Globally = AgentKnobs.UseNode24.GetValue(executionContext).AsBoolean();
-            bool useNode20Globally = AgentKnobs.UseNode20_1.GetValue(executionContext).AsBoolean();
             bool enforceEolPolicy = AgentKnobs.EnableEOLNodeVersionPolicy.GetValue(executionContext).AsBoolean();
             var hostContext = executionContext.GetHostContext();
             string node24Folder = NodeVersionHelper.GetFolderName(NodeVersion.Node24);
-
-            if (useNode20Globally && !useNode24Globally && !enforceEolPolicy)
-            {
-                return null;
-            }
 
             if (!_nodeHandlerHelper.IsNodeFolderExist(node24Folder, hostContext) ||
                 !_nodeHandlerHelper.IsNodeExecutable(node24Folder, hostContext, executionContext))

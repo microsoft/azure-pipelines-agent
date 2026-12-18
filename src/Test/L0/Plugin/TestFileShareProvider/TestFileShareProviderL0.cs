@@ -17,11 +17,13 @@ using Microsoft.TeamFoundation.Build.WebApi;
 using Microsoft.TeamFoundation.DistributedTask.WebApi;
 using Microsoft.VisualStudio.Services.Agent.Blob;
 using Microsoft.VisualStudio.Services.Agent.Tests;
+using Microsoft.VisualStudio.Services.Agent.Util;
 using Microsoft.VisualStudio.Services.BlobStore.Common;
 using Microsoft.VisualStudio.Services.Content.Common.Tracing;
 using Microsoft.VisualStudio.Services.WebApi;
 using Moq;
 using Xunit;
+using Pipelines = Microsoft.TeamFoundation.DistributedTask.Pipelines;
 
 namespace Microsoft.VisualStudio.Services.Agent.Tests
 {
@@ -201,6 +203,176 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
                 }
                 TestCleanup();
             }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public async Task DownloadDoesNotWriteThroughLinkOutOfContainerMounts()
+        {
+            string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                string source = Path.Combine(root, "source");
+                new TestFile(GenerateRandomData()).PlaceItem(Path.Combine(source, "drop", "test.txt"));
+                string mount = Directory.CreateDirectory(Path.Combine(root, "mount")).FullName;
+                string outside = Directory.CreateDirectory(Path.Combine(root, "outside")).FullName;
+                Util.PluginFileAccessGuardL0.CreateDirectoryLink(Path.Combine(mount, "drop"), outside);
+
+                using (var hostContext = new TestHostContext(this))
+                {
+                    AgentTaskPluginExecutionContext context = CreateContainerContext(hostContext, mount, source);
+                    var provider = new FileShareProvider(context, null, context.CreateArtifactsTracer(), new MockDedupManifestArtifactClientFactory());
+
+                    Exception ex = await Assert.ThrowsAnyAsync<Exception>(() => provider.DownloadMultipleArtifactsAsync(
+                        CreateDownloadParameters(mount), new List<BuildArtifact> { CreateArtifact(source) }, CancellationToken.None, context));
+
+                    Assert.Contains("outside the mounts of the container", ex.ToString());
+                    Assert.Empty(Directory.GetFiles(outside));
+                }
+            }
+            finally
+            {
+                IOUtil.DeleteDirectory(root, CancellationToken.None);
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public async Task DownloadDoesNotReadSourceOutsideContainerMounts()
+        {
+            string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                string source = Path.Combine(root, "source");
+                new TestFile(GenerateRandomData()).PlaceItem(Path.Combine(source, "drop", "test.txt"));
+                string mount = Directory.CreateDirectory(Path.Combine(root, "mount")).FullName;
+
+                using (var hostContext = new TestHostContext(this))
+                {
+                    AgentTaskPluginExecutionContext context = CreateContainerContext(hostContext, mount);
+                    var provider = new FileShareProvider(context, null, context.CreateArtifactsTracer(), new MockDedupManifestArtifactClientFactory());
+
+                    Exception ex = await Assert.ThrowsAnyAsync<Exception>(() => provider.DownloadMultipleArtifactsAsync(
+                        CreateDownloadParameters(mount), new List<BuildArtifact> { CreateArtifact(source) }, CancellationToken.None, context));
+
+                    Assert.Contains("outside the mounts of the container", ex.ToString());
+                    Assert.False(Directory.Exists(Path.Combine(mount, "drop")));
+                }
+            }
+            finally
+            {
+                IOUtil.DeleteDirectory(root, CancellationToken.None);
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public void IsRemoteShareOnlyForSharesOnOtherMachines()
+        {
+            bool windows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+            Assert.Equal(windows, FileShareProvider.IsRemoteShare(@"\\192.0.2.1\share\drop"));
+            Assert.Equal(windows, FileShareProvider.IsRemoteShare(@"\\?\UNC\192.0.2.1\share\drop"));
+            Assert.False(FileShareProvider.IsRemoteShare(@"\\localhost\c$\drop"));
+            Assert.False(FileShareProvider.IsRemoteShare(@"\\127.0.0.1\c$\drop"));
+            Assert.False(FileShareProvider.IsRemoteShare(@"\\0--1.ipv6-literal.net\c$\drop"));
+            Assert.False(FileShareProvider.IsRemoteShare($@"\\{Environment.MachineName}\c$\drop"));
+            Assert.False(FileShareProvider.IsRemoteShare(@"\\?\C:\drop"));
+            Assert.False(FileShareProvider.IsRemoteShare(@"C:\drop"));
+            Assert.False(FileShareProvider.IsRemoteShare("/mnt/drops/drop"));
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public async Task DownloadInsideContainerMountsStillWorksWithBoundaryEnforced()
+        {
+            string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                string source = Path.Combine(root, "source");
+                byte[] content = GenerateRandomData();
+                new TestFile(content).PlaceItem(Path.Combine(source, "drop", "nested", "test.txt"));
+                string mount = Directory.CreateDirectory(Path.Combine(root, "mount")).FullName;
+
+                using (var hostContext = new TestHostContext(this))
+                {
+                    AgentTaskPluginExecutionContext context = CreateContainerContext(hostContext, mount, source);
+                    var provider = new FileShareProvider(context, null, context.CreateArtifactsTracer(), new MockDedupManifestArtifactClientFactory());
+
+                    await provider.DownloadMultipleArtifactsAsync(
+                        CreateDownloadParameters(mount), new List<BuildArtifact> { CreateArtifact(source) }, CancellationToken.None, context);
+
+                    Assert.Equal(content, File.ReadAllBytes(Path.Combine(mount, "drop", "nested", "test.txt")));
+                }
+            }
+            finally
+            {
+                IOUtil.DeleteDirectory(root, CancellationToken.None);
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public async Task DownloadWithOnlyTelemetryOnCopiesLikeBeforeAndRecordsSourceOutsideMounts()
+        {
+            string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                string source = Path.Combine(root, "source");
+                byte[] content = GenerateRandomData();
+                new TestFile(content).PlaceItem(Path.Combine(source, "drop", "test.txt"));
+                string mount = Directory.CreateDirectory(Path.Combine(root, "mount")).FullName;
+
+                var output = new List<string>();
+                Mock<ITraceWriter> trace = new Mock<ITraceWriter>();
+                trace
+                    .Setup(writer => writer.Info(It.IsAny<string>(), It.IsAny<string>()))
+                    .Callback((string message, string operation) => output.Add(message));
+                var context = new AgentTaskPluginExecutionContext(trace.Object);
+                context.Variables["DistributedTask.Agent.ContainerBoundaryTelemetry"] = new VariableValue("true");
+                context.Container = new ContainerInfo(new Pipelines.ContainerResource() { Alias = "container", Image = "foo" }, isJobContainer: false);
+                context.Container.MountVolumes.Add(new MountVolume(mount, "/mount"));
+                var provider = new FileShareProvider(context, null, context.CreateArtifactsTracer(), new MockDedupManifestArtifactClientFactory());
+
+                await provider.DownloadMultipleArtifactsAsync(
+                    CreateDownloadParameters(mount), new List<BuildArtifact> { CreateArtifact(source) }, CancellationToken.None, context);
+                PluginFileAccessGuard.PublishTelemetry(context, "DownloadBuildArtifactTaskV1_0_0");
+
+                Assert.Equal(content, File.ReadAllBytes(Path.Combine(mount, "drop", "test.txt")));
+                Assert.Contains("\"MountCheck\":\"OutsideMounts\"", Assert.Single(Util.PluginFileAccessGuardL0.GetTelemetryEvents(output)));
+            }
+            finally
+            {
+                IOUtil.DeleteDirectory(root, CancellationToken.None);
+            }
+        }
+
+        private static AgentTaskPluginExecutionContext CreateContainerContext(TestHostContext hostContext, string mount, string readOnlySourceMount = null)
+        {
+            var context = new AgentTaskPluginExecutionContext(hostContext.GetTrace());
+            context.Variables["DistributedTask.Agent.EnforceContainerBoundary"] = new VariableValue("true");
+            context.Container = new ContainerInfo(new Pipelines.ContainerResource() { Alias = "container", Image = "foo" }, isJobContainer: false);
+            context.Container.MountVolumes.Add(new MountVolume(mount, "/mount"));
+            if (readOnlySourceMount != null)
+            {
+                context.Container.MountVolumes.Add(new MountVolume(readOnlySourceMount, "/source", readOnly: true));
+            }
+
+            return context;
+        }
+
+        private static ArtifactDownloadParameters CreateDownloadParameters(string targetDirectory)
+        {
+            return new ArtifactDownloadParameters { TargetDirectory = targetDirectory, MinimatchFilters = new[] { "**" } };
+        }
+
+        private static BuildArtifact CreateArtifact(string source)
+        {
+            return new BuildArtifact { Name = "drop", Resource = new ArtifactResource { Data = source } };
         }
 
         private void TestCleanup()

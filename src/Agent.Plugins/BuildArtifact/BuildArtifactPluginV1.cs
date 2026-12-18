@@ -241,10 +241,10 @@ namespace Agent.Plugins.BuildArtifacts
                     if (!string.IsNullOrWhiteSpace(hostType) && !hostType.Equals("build", StringComparison.OrdinalIgnoreCase)) // RM env.
                     {
                         var releaseAlias = context.Variables.GetValueOrDefault("release.triggeringartifact.alias")?.Value;
-                        var definitionIdTriggered = context.Variables.GetValueOrDefault("release.artifacts." + releaseAlias ?? string.Empty + ".definitionId")?.Value;
+                        var definitionIdTriggered = context.Variables.GetValueOrDefault("release.artifacts." + (releaseAlias ?? string.Empty) + ".definitionId")?.Value;
                         if (!string.IsNullOrWhiteSpace(definitionIdTriggered) && definitionIdTriggered.Equals(definition, StringComparison.OrdinalIgnoreCase))
                         {
-                            triggeringPipeline = context.Variables.GetValueOrDefault("release.artifacts." + releaseAlias ?? string.Empty + ".buildId")?.Value;
+                            triggeringPipeline = context.Variables.GetValueOrDefault("release.artifacts." + (releaseAlias ?? string.Empty) + ".buildId")?.Value;
                         }
                         var triggeredProjectIdStr = context.Variables.GetValueOrDefault("release.artifacts." + releaseAlias + ".projectId")?.Value;
                         if (!string.IsNullOrWhiteSpace(triggeredProjectIdStr) && Guid.TryParse(triggeredProjectIdStr, out var triggeredProjectId))
@@ -320,9 +320,11 @@ namespace Agent.Plugins.BuildArtifacts
                 throw new InvalidOperationException($"Build type '{buildType}' is not recognized.");
             }
 
-            string fullPath = this.CreateDirectoryIfDoesntExist(targetPath);
+            string fullPath = this.CreateDirectoryIfDoesntExist(context, targetPath);
             if (cleanDestinationFolderBool)
             {
+                PluginFileAccessGuard.Check(context, () => PluginFileAccessGuard.EnsureNoReadOnlyMountWithin(context.Container, fullPath));
+
                 CleanDirectory(context, fullPath, token);
             }
 
@@ -346,9 +348,11 @@ namespace Agent.Plugins.BuildArtifacts
             context.Output(StringUtil.Loc("DownloadArtifactFinished"));
         }
 
-        private string CreateDirectoryIfDoesntExist(string targetPath)
+        private string CreateDirectoryIfDoesntExist(AgentTaskPluginExecutionContext context, string targetPath)
         {
             string fullPath = Path.GetFullPath(targetPath);
+            // Also covers the optional clean-up of this folder.
+            fullPath = PluginFileAccessGuard.CheckPath(context, fullPath, write: true);
             bool dirExists = Directory.Exists(fullPath);
             if (!dirExists)
             {

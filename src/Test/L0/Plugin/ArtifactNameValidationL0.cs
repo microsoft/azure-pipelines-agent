@@ -7,6 +7,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -112,6 +113,43 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
         }
 
         [Theory]
+        [InlineData("latest", null)]
+        [InlineData("latestFromBranch", "refs/heads/main")]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public async Task DownloadV2RequestsOnlyLatestMatchingRun(string runVersion, string expectedBranch)
+        {
+            const int selectedRunId = 123;
+            var context = Context("true", "specific");
+            context.Inputs["pipeline"] = "42";
+            context.Inputs["runVersion"] = runVersion;
+            context.Inputs["runBranch"] = "refs/heads/main";
+            context.Inputs.Remove("runId");
+            context.Inputs["tags"] = "stable";
+            context.Inputs["allowPartiallySucceededBuilds"] = "true";
+            string project = context.Inputs["project"];
+
+            Expression<Func<BuildHttpClient, Task<List<Build>>>> lookup = x => x.GetBuildsAsync(
+                project,
+                It.Is<IEnumerable<int>>(definitions => definitions.SequenceEqual(new[] { 42 })),
+                null, null, null, null, null, null, null,
+                BuildResult.Succeeded | BuildResult.PartiallySucceeded,
+                It.Is<IEnumerable<string>>(tags => tags.SequenceEqual(new[] { "stable" })),
+                null, 1, null, null, null,
+                BuildQueryOrder.FinishTimeDescending,
+                expectedBranch,
+                null, null, null, null, It.IsAny<CancellationToken>());
+            client.Setup(lookup).ReturnsAsync(new List<Build> { new Build { Id = selectedRunId } });
+            client.Setup(x => x.GetArtifactsAsync(project, selectedRunId, null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new List<BuildArtifact>());
+
+            await new DownloadPipelineArtifactTaskV2_0_0().RunAsync(context, CancellationToken.None);
+
+            client.Verify(lookup, Times.Once());
+            client.Verify(x => x.GetArtifactsAsync(project, selectedRunId, null, It.IsAny<CancellationToken>()), Times.Once());
+        }
+
+        [Theory]
         [InlineData(false, "false", "../outside")]
         [InlineData(false, "true", "../outside")]
         [InlineData(false, "true", "..")]
@@ -209,17 +247,38 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
             Assert.Empty(Errors());
         }
 
-        [Fact]
+        [Theory]
+        [InlineData("..")]
+        [InlineData(" . . ")]
         [Trait("Level", "L0")]
         [Trait("Category", "Plugin")]
-        public async Task OtherDownloadCallersDoNotOptIntoFiltering()
+        public async Task DownloadPipelineArtifactV1RejectsInvalidSingleArtifactNameWhenFlagEnabled(string name)
         {
             var context = Context("true");
-            await new PipelineArtifactServer(null).DownloadAsyncV2(context,
-                new ArtifactDownloadParameters { ProjectId = Guid.NewGuid(), PipelineId = 1 },
-                DownloadOptions.MultiDownload, CancellationToken.None);
+            context.Inputs["buildType"] = "current";
+            context.Inputs["artifactName"] = name;
+            context.Inputs["downloadPath"] = target;
+
+            var error = await Assert.ThrowsAsync<ArgumentException>(() =>
+                new DownloadPipelineArtifactTaskV1_1_0().RunAsync(context, CancellationToken.None));
+
+            Assert.Equal(StringUtil.Loc(StrictError, name), error.Message);
+            Assert.False(Directory.Exists(target));
+            client.VerifyNoOtherCalls();
+        }
+
+        [Theory]
+        [InlineData("false", 0)]
+        [InlineData("true", 1)]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public async Task ArtifactNameFilteringFollowsFlagForOtherCallers(string flag, int errors)
+        {
+            var context = Context(flag);
+            var parameters = new ArtifactDownloadParameters { ProjectId = Guid.NewGuid(), PipelineId = 1 };
+            await new PipelineArtifactServer(null).DownloadAsyncV2(context, parameters, DownloadOptions.MultiDownload, CancellationToken.None);
             Assert.Empty(Warnings());
-            Assert.Empty(Errors());
+            Assert.Equal(errors, Errors().Count);
             Assert.Equal("", context.Variables["DownloadPipelineArtifactResourceTypes"].Value);
         }
 

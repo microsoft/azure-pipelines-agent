@@ -204,7 +204,10 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
         [InlineData(false, 16, true, false, false, true, false, 0)]
         [InlineData(true, 16, true, false, false, true, false, 0)]
         [InlineData(false, 24, true, true, false, true, false, 20)]
-        [InlineData(true, 24, true, true, false, true, false, 20)]
+        [InlineData(true, 24, true, true, false, true, false, 24)]
+        [InlineData(true, 24, true, false, false, true, false, 24)]
+        [InlineData(true, 24, false, true, false, true, false, 20)]
+        [InlineData(true, 24, true, true, true, true, false, 20)]
         [InlineData(false, 6, true, true, false, false, false, 6)]
         [InlineData(true, 6, true, true, false, false, false, 6)]
         [InlineData(false, 10, true, true, false, false, false, 10)]
@@ -279,7 +282,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
                         handler.GetNodeLocation(false, node24GlibcError, false));
                 }
 
-                if (pinNode20 && node20Available && !eolPolicy)
+                if (pinNode20 && node20Available && !eolPolicy &&
+                    !(useStrategy && handlerVersion == 24 && node24Available && !node24GlibcError))
                 {
                     glibcProvider
                         .Setup(x => x.GetGlibcCompatibilityAsync(It.IsAny<TaskContext>(), It.IsAny<IExecutionContext>()))

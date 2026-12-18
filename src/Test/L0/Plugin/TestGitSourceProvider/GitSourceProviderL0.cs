@@ -158,6 +158,104 @@ public sealed class TestPluginGitSourceProviderL0
     [Theory]
     [Trait("Level", "L0")]
     [Trait("Category", "Plugin")]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT", true, false)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT", false, false)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT_ENHANCED", true, false)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT_ENHANCED", false, false)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT", true, true)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT", false, true)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT_ENHANCED", true, true)]
+    [InlineData("ADD_FORCE_CREDENTIALS_TO_GIT_CHECKOUT_ENHANCED", false, true)]
+    public async Task GetSourceAsync_ScopesPartialCloneCheckoutCredentialsToAuthority(string featureKnob, bool useSecureParameterPassing, bool repositoryHasUsername)
+    {
+        using TestHostContext hc = new(this);
+        var tc = new MockAgentTaskPluginExecutionContext(hc.GetTrace());
+        var target = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        try
+        {
+            var endpoint = new ServiceEndpoint
+            {
+                Name = WellKnownServiceEndpointNames.SystemVssConnection,
+                Id = Guid.NewGuid(),
+                Url = new Uri("https://dev.azure.com/test/"),
+                Authorization = new EndpointAuthorization
+                {
+                    Scheme = EndpointAuthorizationSchemes.OAuth,
+                    Parameters = { { EndpointAuthorizationParameters.AccessToken, "test-token" } }
+                }
+            };
+            var repository = GetRepository(hc, "myrepo", "myrepo");
+            if (repositoryHasUsername)
+            {
+                repository.Url = new Uri("https://test-user@dev.azure.com/test/_git/myrepo");
+            }
+            repository.Endpoint = new Pipelines.ServiceEndpointReference { Id = endpoint.Id };
+            repository.Properties.Set<string>(Pipelines.RepositoryPropertyNames.Path, target);
+            repository.Properties.Set<string>(Pipelines.RepositoryPropertyNames.Ref, "refs/heads/main");
+            repository.Version = "0123456789012345678901234567890123456789";
+            tc.Repositories.Add(repository);
+            tc.Endpoints.Add(endpoint);
+            tc.Inputs[Pipelines.PipelineConstants.CheckoutTaskInputs.FetchFilter] = "blob:none";
+            tc.Inputs[Pipelines.PipelineConstants.CheckoutTaskInputs.Lfs] = "true";
+            tc.Variables.Add("AGENT_USE_FETCH_FILTER_IN_CHECKOUT_TASK", "true");
+            tc.Variables.Add(featureKnob, "true");
+            tc.Variables.Add("agent.GitUseSecureParameterPassing", useSecureParameterPassing.ToString());
+
+            var git = new CredentialGitCliManager();
+            var provider = new CredentialGitSourceProvider(git);
+            await provider.GetSourceAsync(tc, repository, CancellationToken.None);
+
+            string checkout = Assert.Single(git.GitCommandCallsOptions
+                .Where(call => call.StartsWith($"{target},checkout,", StringComparison.Ordinal))
+                .Where(call => !call.Contains(" -- .lfsconfig", StringComparison.Ordinal)));
+            string authorityUrl = "https://dev.azure.com";
+            string expectedConfig = useSecureParameterPassing
+                ? $"--config-env=http.{authorityUrl}.extraheader="
+                : $"-c http.{authorityUrl}.extraheader=";
+            Assert.Contains(expectedConfig, checkout);
+            Assert.DoesNotContain("--config-env=http.extraheader=", checkout);
+            Assert.DoesNotContain("-c http.extraheader=", checkout);
+
+            string lfsFetch = Assert.Single(git.GitCommandCallsOptions
+                .Where(call => call.StartsWith($"{target},lfs,fetch origin ", StringComparison.Ordinal)));
+            Assert.Equal(lfsFetch.Split(',')[3], checkout.Split(',')[3]);
+        }
+        finally
+        {
+            if (Directory.Exists(target))
+            {
+                Directory.Delete(target, true);
+            }
+        }
+    }
+
+    private sealed class CredentialGitCliManager : MockGitCliManager
+    {
+        public override Task LoadGitExecutionInfo(AgentTaskPluginExecutionContext context, bool useBuiltInGit)
+        {
+            gitPath = "git";
+            gitVersion = new Version("2.50.0");
+            gitLfsPath = "git-lfs";
+            gitLfsVersion = new Version("3.7.0");
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class CredentialGitSourceProvider : TfsGitSourceProvider
+    {
+        private readonly GitCliManager git;
+
+        public CredentialGitSourceProvider(GitCliManager git)
+        {
+            this.git = git;
+        }
+
+        protected override GitCliManager GetCliManager(Dictionary<string, string> gitEnv = null) => git;
+    }
+
+    [Theory]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
     [Trait("SkipOn", "darwin")]
     [Trait("SkipOn", "linux")]
     [MemberData(nameof(FeatureFlagsStatusData))]

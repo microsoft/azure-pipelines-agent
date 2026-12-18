@@ -85,6 +85,7 @@ jobs:
     publishArtifact: ${{ parameters.publishArtifacts }}
     packageType: agent
     targetFramework: ${{ parameters.targetFramework }}
+    disableSdl: ${{ parameters.disableSdl }}
 
 # pipelines-agent bundles only Node 24, which has no official win-x86 or linux-arm build.
 - ${{ if and(parameters.buildAlternatePackage, not(and(eq(parameters.os, 'win'), eq(parameters.arch, 'x86'))), not(and(eq(parameters.os, 'linux'), eq(parameters.arch, 'arm')))) }}:
@@ -106,3 +107,4 @@ jobs:
       publishArtifact: ${{ parameters.publishArtifacts }}
       packageType: pipelines-agent
       targetFramework: ${{ parameters.targetFramework }}
+      disableSdl: ${{ parameters.disableSdl }}
