@@ -976,6 +976,14 @@ namespace Agent.Sdk.Knob
             new EnvironmentKnobSource("AGENT_ENFORCE_CONTAINER_DIRECTORY_CONTENT_VALIDATION"),
             new BuiltInDefaultKnobSource("false"));
 
+        public static readonly Knob EnforceContainerResultAttachmentValidation = new Knob(
+            nameof(EnforceContainerResultAttachmentValidation),
+            "If true, attachment paths listed inside result files published by results.publish from container steps are restricted to the agent work directory. Attachments outside it are skipped with a warning.",
+            new PipelineFeatureSource("EnforceContainerResultAttachmentValidation"),
+            new RuntimeKnobSource("AGENT_ENFORCE_CONTAINER_RESULT_ATTACHMENT_VALIDATION"),
+            new EnvironmentKnobSource("AGENT_ENFORCE_CONTAINER_RESULT_ATTACHMENT_VALIDATION"),
+            new BuiltInDefaultKnobSource("false"));
+
         public static readonly Knob EnablePluginExternalOutputFiltering = new Knob(
             nameof(EnablePluginExternalOutputFiltering),
             "Filters VSO logging commands from external output emitted by agent plugin tasks.",
