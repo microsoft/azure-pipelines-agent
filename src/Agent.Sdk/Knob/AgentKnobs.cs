@@ -677,6 +677,12 @@ namespace Agent.Sdk.Knob
             new PipelineFeatureSource("UseProcessHandlerV2"),
             new BuiltInDefaultKnobSource("false"));
 
+        public static readonly Knob ValidateCmdEnvVarSubstitution = new Knob(
+            nameof(ValidateCmdEnvVarSubstitution),
+            "Enables checking %NAME:~start,length% and %NAME:search=replace% values in process handler args validation",
+            new PipelineFeatureSource("ValidateCmdEnvVarSubstitution"),
+            new BuiltInDefaultKnobSource("false"));
+
         public static readonly Knob DisableDrainQueuesAfterTask = new Knob(
             nameof(DisableDrainQueuesAfterTask),
             "Forces the agent to disable draining queues after each task",
