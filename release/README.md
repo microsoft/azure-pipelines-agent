@@ -35,11 +35,6 @@ and its `assets.json` attachment. It is off by default. The release branch and
 Azure Blob package uploads are unchanged. The pipeline still opens Azure DevOps
 rollout PRs unless **Release only for GitHub** is also selected.
 
-The rollout PR stage uses the existing `ARM - WIF - manual` service connection
-to obtain a Microsoft Entra access token for Azure DevOps. Its identity must have
-access to clone, push the rollout branches, and create PRs in both `AzureDevOps`
-and `AzureDevOps.ConfigChange`.
-
 Run the release script regression tests with Node.js 24+:
 
 ```shell
