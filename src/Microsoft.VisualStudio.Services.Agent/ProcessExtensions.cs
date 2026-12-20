@@ -56,7 +56,6 @@ namespace Microsoft.VisualStudio.Services.Agent
                     if (keyValuePair.Length == 2)
                     {
                         env[keyValuePair[0]] = keyValuePair[1];
-                        trace.Verbose($"PID:{process.Id} ({keyValuePair[0]}={keyValuePair[1]})");
                     }
                 }
             }
@@ -119,7 +118,6 @@ namespace Microsoft.VisualStudio.Services.Agent
                     if (psOut.Count > 0)
                     {
                         string psOutputString = string.Join(" ", psOut);
-                        trace.Verbose($"ps output: '{psOutputString}'");
 
                         int varStartIndex = psOutputString.IndexOf(variable, StringComparison.Ordinal);
                         if (varStartIndex >= 0)
@@ -134,8 +132,6 @@ namespace Microsoft.VisualStudio.Services.Agent
                             {
                                 env[variable] = rightPart;
                             }
-
-                            trace.Verbose($"PID:{process.Id} ({variable}={env[variable]})");
                         }
                     }
                 }

@@ -29,9 +29,8 @@ parameters:
   type: string
   default: net10.0
   values:
-  - net8.0
   - net10.0
-  
+
 - name: derivedFrom
   type: string
   displayName: Derived From Version
@@ -55,15 +54,15 @@ parameters:
   default: false
   displayName: Release only for GitHub
 
+- name: skipGitHubRelease
+  type: boolean
+  default: false
+  displayName: Skip GitHub release creation
+
 - name: testProxyAgent
   type: boolean
   default: true
   displayName: Test Proxy Agent
-
-- name: disableNotifications
-  type: boolean
-  default: false
-  displayName: Disable Teams Notifications
 
 # Skip CG
 variables:
@@ -73,6 +72,7 @@ variables:
 extends:
   template: /.azure-pipelines/pipeline.yml@self
   parameters:
+    pipelineTemplate: Official
     branch: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.releaseBranch'] ]
     test: ${{ not(parameters.skipTests) }}
     sign: true
@@ -120,6 +120,17 @@ extends:
             Write-Host "isScheduledRelease = $isScheduledRelease"
 
             if ($isRelease -or $isTestRun) {
+              # Fail fast on unsafe values before they reach later shell steps; release/createReleaseBranch.js enforces the remaining rules.
+              $sourceBranch = $env:BUILD_SOURCEBRANCH -replace '^refs/heads/', ''
+              if ($isTestRun) {
+                # PR validation uses a synthetic release, not a production source branch.
+                $sourceBranch = 'master'
+              }
+              if ($sourceBranch -cnotmatch '\A(master|releases/[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})\z') {
+                Write-Error "Releases must run from master or releases/<major>.<minor>.<patch>, not '$sourceBranch'." -ErrorAction Stop
+              }
+              Write-Host "##vso[task.setVariable variable=sourceBranch;isOutput=true]$sourceBranch"
+
               if ($isScheduledRelease -or $isTestRun) {
                 $majorAndMinorVersion = "3.$($currentSprint.sprint)"
                 $patchVersion = 0
@@ -139,9 +150,12 @@ extends:
                   $patchVersion++
                 }
               } else {
-                $agentVersion = "${{ parameters.version }}"
+                $agentVersion = $env:VERSION_PARAMETER
                 if ($agentVersion -eq 'NotSet') {
                   Write-Error "Version parameter is required for manual release." -ErrorAction Stop
+                }
+                if ($agentVersion -cnotmatch '\A[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\z') {
+                  Write-Error "Version must be <major>.<minor>.<patch>." -ErrorAction Stop
                 }
 
                 ## Verify target framework for specified version
@@ -162,6 +176,8 @@ extends:
               Write-Host "##vso[task.setVariable variable=releaseBranch;isOutput=true]$releaseBranch"
             }
 
+          env:
+            VERSION_PARAMETER: ${{ parameters.version }}
           name: SetReleaseVariables
           displayName: Set release-specific variables
 
@@ -179,6 +195,7 @@ extends:
           IsRelease: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.isRelease'] ]
           ReleaseBranch: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.releaseBranch'] ]
           AgentVersion: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.agentVersion'] ]
+          SourceBranch: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.sourceBranch'] ]
         condition: and(succeeded(), or(eq(variables.IsRelease, 'True'), eq(variables.IsTestRun, 'True')))
 
         pool:
@@ -190,18 +207,22 @@ extends:
         - checkout: self
 
         - task: UseNode@1
-          displayName: Use node 20.20.2
+          displayName: Use Node 24
           inputs:
-            version: "20.20.2"
+            version: "24.x"
 
         - script: |
+            set -e
             cd release
             npm ci
 
-            node createReleaseBranch.js $(AgentVersion) --derivedFrom=${{ parameters.derivedFrom }} --targetCommitId=$(Build.SourceVersion)
+            npm test
+            node createReleaseBranch.js "$RELEASE_TARGET_VERSION" --branch="$SOURCE_BRANCH" --derivedFrom=${{ parameters.derivedFrom }} --targetCommitId=$(Build.SourceVersion)
           env:
             EDITOR: cat
             PAT: $(GithubToken)
+            RELEASE_TARGET_VERSION: $(AgentVersion)
+            SOURCE_BRANCH: $(SourceBranch)
           displayName: Push release branch to GitHub
 
     postBuildStages:
@@ -306,6 +327,11 @@ extends:
               artifactName: hash
               downloadPath: $(Build.SourcesDirectory)/_hashes
 
+          - task: UseNode@1
+            displayName: Use Node 24
+            inputs:
+              version: "24.x"
+
           # Fill release notes with agent version and package hashes
           - script: |
               cd release
@@ -318,7 +344,7 @@ extends:
               $releaseNotes = [System.IO.File]::ReadAllText("$(Build.SourcesDirectory)\releaseNote.md")
               $releaseData = @{
                 tag_name = "v$(AgentVersion)";
-                target_commitish = "$(Build.SourceVersion)";
+                target_commitish = "$(ReleaseBranch)";
                 name = "v$(AgentVersion)";
                 body = $releaseNotes;
                 draft = $false;
@@ -351,6 +377,7 @@ extends:
               Invoke-RestMethod @assetsParams
             displayName: Create agent release on Github
             name: create_github_release
+            condition: and(succeeded(), not(${{ parameters.skipGitHubRelease }}))
 
           # Delete test agent release
           - powershell: |
@@ -369,7 +396,7 @@ extends:
               $releaseDeleted = Invoke-RestMethod @releaseParams
               Write-Host $releaseDeleted.Id
             displayName: Delete test agent release from Github
-            condition: and(succeeded(), eq(variables.IsTestRun, 'True'))
+            condition: and(succeeded(), eq(variables.IsTestRun, 'True'), not(${{ parameters.skipGitHubRelease }}))
 
       - stage: Cleanup_Release_Branch
         displayName: Cleanup Release Branch
@@ -432,9 +459,13 @@ extends:
           steps:
           - checkout: self
 
-          - ${{ if eq(variables['Build.SourceBranch'], 'refs/heads/master') }}:
-            - script: git checkout $(ReleaseBranch)
-              displayName: Checkout release branch
+          - task: PowerShell@2
+            displayName: Switch to release branch
+            inputs:
+              pwsh: true
+              filePath: .azure-pipelines/scripts/switch-branch.ps1
+            env:
+              TARGET_BRANCH: $(ReleaseBranch)
 
           # Download all agent hashes created in previous phases
           - task: DownloadBuildArtifacts@0
@@ -444,6 +475,11 @@ extends:
               downloadPath: $(Build.SourcesDirectory)/_hashes
 
           - template: /.azure-pipelines/get-pat.yml@self
+
+          - task: UseNode@1
+            displayName: Use Node 24
+            inputs:
+              version: "24.x"
 
           - bash: |
               set -x
@@ -455,44 +491,5 @@ extends:
             displayName: Create PRs in AzureDevOps and ConfigChange
             env:
               USERNAME: $(User)
-              PAT: $(ACCESS_TOKEN)
+              AZURE_DEVOPS_ACCESS_TOKEN: $(ACCESS_TOKEN)
               USEREMAIL: $(Email)
-
-      - stage: S_Notifications
-        displayName: Notifications
-        dependsOn:
-        - Verify_release
-        - CreatePRs
-        pool:
-          name: 1ES-ABTT-Shared-Pool
-          image: abtt-ubuntu-2404
-          os: linux
-        jobs:
-        - job: j_SendPRsNotifications
-          displayName: Send Release PRs notifications
-          variables:
-            IsTestRun: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.isTestRun'] ]
-            IsRelease: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.isRelease'] ]
-            AdoPrId: $[ stageDependencies.CreatePRs.create_ado_prs.outputs['s_CreateAdoPrs.AdoPrId'] ]
-            AdoPrLink: $[ stageDependencies.CreatePRs.create_ado_prs.outputs['s_CreateAdoPrs.AdoPrLink'] ]
-            CcPrId: $[ stageDependencies.CreatePRs.create_ado_prs.outputs['s_CreateAdoPrs.CcPrId'] ]
-            CcPrLink: $[ stageDependencies.CreatePRs.create_ado_prs.outputs['s_CreateAdoPrs.CcPrLink'] ]
-          condition: |
-            and(
-              not(${{ parameters.disableNotifications }}),
-              eq(variables.IsRelease, 'True'),
-              eq(variables.IsTestRun, 'False'),
-              not(${{ parameters.onlyGitHubRelease }})
-            )
-          steps:
-          - task: PowerShell@2
-            inputs:
-              targetType: 'filePath'
-              filePath: ./release/Send-PRsNotification.ps1
-            displayName: Send MS Teams notification
-            env:
-              TEAMS_WEBHOOK: $(MsTeamsWebhook)
-              ADO_PR_ID: $(AdoPrId)
-              ADO_PR_LINK: $(AdoPrLink)
-              CC_PR_ID: $(CcPrId)
-              CC_PR_LINK: $(CcPrLink)

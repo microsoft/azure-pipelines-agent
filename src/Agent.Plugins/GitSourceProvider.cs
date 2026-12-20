@@ -868,7 +868,8 @@ namespace Agent.Plugins.Repository
                     // Apply credentials to checkout if either feature flag condition was satisfied
                     if (shouldAddCredentials)
                     {
-                        additionalCheckoutArgs.Add(args);
+                        string checkoutArgs = ComposeAuthorityScopedGitArgs(executionContext, gitCommandManager, repositoryUrl, username, password, useBearerAuthType);
+                        additionalCheckoutArgs.Add(checkoutArgs);
                     }
                 }
                 else
@@ -972,9 +973,7 @@ namespace Agent.Plugins.Repository
                     bool lfsSupportAuthHeader = GitLfsSupportUseAuthHeader(executionContext, gitCommandManager);
                     if (lfsSupportAuthHeader)
                     {
-                        string authorityUrl = repositoryUrl.AbsoluteUri.Replace(repositoryUrl.PathAndQuery, string.Empty);
-                        string configKey = $"http.{authorityUrl}.extraheader";
-                        string lfsFetchArgs = ComposeGitArgs(executionContext, gitCommandManager, configKey, username, password, useBearerAuthType);
+                        string lfsFetchArgs = ComposeAuthorityScopedGitArgs(executionContext, gitCommandManager, repositoryUrl, username, password, useBearerAuthType);
                         additionalLfsFetchArgs.Add(lfsFetchArgs);
                     }
                     else
@@ -1053,10 +1052,10 @@ namespace Agent.Plugins.Repository
                 throw new InvalidOperationException($"Git fetch failed with exit code: {exitCode_fetch}");
             }
 
-            // If checking out by commit, explicity fetch it
+            // If checking out by commit, explicitly fetch it unless the preceding fetch already did so.
             // This is done as a separate fetch rather than adding an additional refspec on the proceeding fetch to prevent overriding previous behavior which may have dependencies in other tasks
             // i.e. "git fetch origin" versus "git fetch origin commit"
-            if (fetchByCommit && !string.IsNullOrEmpty(sourceVersion))
+            if (fetchByCommit && !string.IsNullOrEmpty(sourceVersion) && refFetchedByCommit == null)
             {
                 List<string> commitFetchSpecs = new List<string>() { $"+{sourceVersion}" };
                 exitCode_fetch = await gitCommandManager.GitFetch(executionContext, targetPath, "origin", fetchDepth, additionalFetchFilterOptions, fetchTags, commitFetchSpecs, string.Join(" ", additionalFetchArgs), cancellationToken);
@@ -1141,9 +1140,7 @@ namespace Agent.Plugins.Repository
                 {
                     if (gitSupportAuthHeader)
                     {
-                        string authorityUrl = repositoryUrl.AbsoluteUri.Replace(repositoryUrl.PathAndQuery, string.Empty);
-                        string configKey = $"http.{authorityUrl}.extraheader";
-                        string submoduleUpdateArgs = ComposeGitArgs(executionContext, gitCommandManager, configKey, username, password, useBearerAuthType);
+                        string submoduleUpdateArgs = ComposeAuthorityScopedGitArgs(executionContext, gitCommandManager, repositoryUrl, username, password, useBearerAuthType);
                         additionalSubmoduleUpdateArgs.Add(submoduleUpdateArgs);
                     }
 
@@ -1914,6 +1911,18 @@ namespace Agent.Plugins.Repository
             }
 
             return refName;
+        }
+
+        private string ComposeAuthorityScopedGitArgs(AgentTaskPluginExecutionContext executionContext,
+            GitCliManager gitCommandManager,
+            Uri repositoryUrl,
+            string username,
+            string password,
+            bool useBearerAuthType)
+        {
+            string authorityUrl = repositoryUrl.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped);
+            string configKey = $"http.{authorityUrl}.extraheader";
+            return ComposeGitArgs(executionContext, gitCommandManager, configKey, username, password, useBearerAuthType);
         }
 
         private string ComposeGitArgs(AgentTaskPluginExecutionContext executionContext,

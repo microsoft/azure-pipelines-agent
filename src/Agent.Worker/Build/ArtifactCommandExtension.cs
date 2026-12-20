@@ -176,12 +176,13 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Build
             }
 
             string fullPath = Path.GetFullPath(localPath);
+            var pathValidator = context.CreateContainmentValidator();
             if (!File.Exists(fullPath) && !Directory.Exists(fullPath))
             {
                 // if localPath is not a file or folder on disk
                 throw new FileNotFoundException(StringUtil.Loc("PathDoesNotExist", localPath));
             }
-            else if (Directory.Exists(fullPath) && Directory.EnumerateFiles(fullPath, "*", SearchOption.AllDirectories).FirstOrDefault() == null)
+            else if (Directory.Exists(fullPath) && IsDirectoryEmpty(fullPath, pathValidator))
             {
                 // if localPath is a folder but the folder contains nothing
                 context.Warning(StringUtil.Loc("DirectoryIsEmptyForArtifact", fullPath, artifactName));
@@ -202,8 +203,16 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Build
                                                       context.Variables.System_JobId,
                                                       propertyDictionary,
                                                       fullPath,
+                                                      pathValidator,
                                                       context.CancellationToken);
             context.AsyncCommands.Add(commandContext);
+        }
+
+        private static bool IsDirectoryEmpty(string directory, Func<string, string> pathValidator)
+        {
+            return pathValidator == null
+                ? Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).FirstOrDefault() == null
+                : ContainedTreeWalker.FirstFileOrNull(directory, pathValidator) == null;
         }
     }
 
@@ -239,10 +248,11 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Build
             string jobId,
             Dictionary<string, string> propertiesDictionary,
             string source,
+            Func<string, string> pathValidator,
             CancellationToken cancellationToken)
         {
             var fileContainerHelper = new FileContainerServer(connection, projectId, containerId, containerPath);
-            var size = await fileContainerHelper.CopyToContainerAsync(context, source, cancellationToken);
+            var size = await fileContainerHelper.CopyToContainerAsync(context, source, pathValidator, cancellationToken);
             propertiesDictionary.Add(ArtifactUploadEventProperties.ArtifactSize, size.ToString());
 
             var fileContainerFullPath = StringUtil.Format($"#/{containerId}/{containerPath}");

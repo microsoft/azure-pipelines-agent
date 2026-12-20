@@ -310,17 +310,27 @@ namespace Agent.Plugins.PipelineCache
             return pipelineCacheClient;
         }
 
-        private async Task<string> GetUploadPathAsync(ContentFormat contentFormat, AgentTaskPluginExecutionContext context, string path, CancellationToken cancellationToken)
+        internal async Task<string> GetUploadPathAsync(ContentFormat contentFormat, AgentTaskPluginExecutionContext context, string path, CancellationToken cancellationToken)
         {
             string uploadPath = path;
             if (contentFormat == ContentFormat.SingleTar)
             {
                 uploadPath = await TarUtils.ArchiveFilesToTarAsync(context, path, cancellationToken);
             }
+            else
+            {
+                // The client reads the folder itself, so the folder and its contents are checked first.
+                uploadPath = PluginFileAccessGuard.Check(context, () =>
+                {
+                    string checkedPath = PluginFileAccessGuard.EnsureWithinMounts(context.Container, path, write: false);
+                    PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, checkedPath, write: false);
+                    return checkedPath;
+                }, uploadPath);
+            }
             return uploadPath;
         }
 
-        private async Task DownloadPipelineCacheAsync(
+        internal async Task DownloadPipelineCacheAsync(
             AgentTaskPluginExecutionContext context,
             DedupManifestArtifactClient dedupManifestClient,
             DedupIdentifier manifestId,
@@ -365,6 +375,15 @@ namespace Agent.Plugins.PipelineCache
             }
             else
             {
+                // The client writes the folder itself, so the folder and its contents are checked first.
+                string originalTargetDirectory = targetDirectory;
+                targetDirectory = PluginFileAccessGuard.Check(context, () =>
+                {
+                    string checkedDirectory = PluginFileAccessGuard.EnsureWithinMounts(context.Container, originalTargetDirectory, write: true);
+                    PluginFileAccessGuard.EnsureTreeWithinMounts(context.Container, checkedDirectory, write: true);
+                    return checkedDirectory;
+                }, originalTargetDirectory);
+
                 DownloadDedupManifestArtifactOptions options = DownloadDedupManifestArtifactOptions.CreateWithManifestId(
                     manifestId,
                     targetDirectory,

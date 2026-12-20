@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Agent.Sdk;
 using Agent.Sdk.Knob;
 using Agent.Plugins;
+using Agent.Plugins.PipelineArtifact;
 using Microsoft.TeamFoundation.Build.WebApi;
 using Microsoft.TeamFoundation.Core.WebApi;
 using Microsoft.TeamFoundation.DistributedTask.WebApi;
@@ -108,6 +109,17 @@ namespace Agent.Plugins.BuildArtifacts
             string extractedTarsTempPath = Path.Combine(context.Variables.GetValueOrDefault("Agent.TempDirectory")?.Value, extractedTarsTempDir);
 
             targetPath = Path.IsPathFullyQualified(targetPath) ? targetPath : Path.GetFullPath(Path.Combine(defaultWorkingDirectory, targetPath));
+
+            var downloadOption = downloadType == "single" ? DownloadOptions.SingleDownload : DownloadOptions.MultiDownload;
+
+            // Only a single download uses the artifactName input; downloading all artifacts uses the names returned by the service.
+            bool useStrictValidation = AgentKnobs.EnableArtifactNameValidation.GetValue(context).AsBoolean();
+            if (useStrictValidation &&
+                downloadOption == DownloadOptions.SingleDownload &&
+                !PipelineArtifactPathHelper.IsValidArtifactName(artifactName, useStrictValidation: true))
+            {
+                throw new ArgumentException(StringUtil.Loc("ArtifactNameIsNotValidWithStrictValidation", artifactName));
+            }
 
             // Empty input field "Matching pattern" must be recognised as default value '**'
             itemPattern = string.IsNullOrEmpty(itemPattern) ? "**" : itemPattern;
@@ -229,10 +241,10 @@ namespace Agent.Plugins.BuildArtifacts
                     if (!string.IsNullOrWhiteSpace(hostType) && !hostType.Equals("build", StringComparison.OrdinalIgnoreCase)) // RM env.
                     {
                         var releaseAlias = context.Variables.GetValueOrDefault("release.triggeringartifact.alias")?.Value;
-                        var definitionIdTriggered = context.Variables.GetValueOrDefault("release.artifacts." + releaseAlias ?? string.Empty + ".definitionId")?.Value;
+                        var definitionIdTriggered = context.Variables.GetValueOrDefault("release.artifacts." + (releaseAlias ?? string.Empty) + ".definitionId")?.Value;
                         if (!string.IsNullOrWhiteSpace(definitionIdTriggered) && definitionIdTriggered.Equals(definition, StringComparison.OrdinalIgnoreCase))
                         {
-                            triggeringPipeline = context.Variables.GetValueOrDefault("release.artifacts." + releaseAlias ?? string.Empty + ".buildId")?.Value;
+                            triggeringPipeline = context.Variables.GetValueOrDefault("release.artifacts." + (releaseAlias ?? string.Empty) + ".buildId")?.Value;
                         }
                         var triggeredProjectIdStr = context.Variables.GetValueOrDefault("release.artifacts." + releaseAlias + ".projectId")?.Value;
                         if (!string.IsNullOrWhiteSpace(triggeredProjectIdStr) && Guid.TryParse(triggeredProjectIdStr, out var triggeredProjectId))
@@ -308,14 +320,15 @@ namespace Agent.Plugins.BuildArtifacts
                 throw new InvalidOperationException($"Build type '{buildType}' is not recognized.");
             }
 
-            string fullPath = this.CreateDirectoryIfDoesntExist(targetPath);
+            string fullPath = this.CreateDirectoryIfDoesntExist(context, targetPath);
             if (cleanDestinationFolderBool)
             {
+                PluginFileAccessGuard.Check(context, () => PluginFileAccessGuard.EnsureNoReadOnlyMountWithin(context.Container, fullPath));
+
                 CleanDirectory(context, fullPath, token);
             }
 
             downloadParameters.CustomMinimatchOptions = CreateMinimatchOptions(context, fullPath);
-            var downloadOption = downloadType == "single" ? DownloadOptions.SingleDownload : DownloadOptions.MultiDownload;
 
             // Build artifacts always includes the artifact in the path name
             downloadParameters.IncludeArtifactNameInPath = true;
@@ -327,14 +340,19 @@ namespace Agent.Plugins.BuildArtifacts
             downloadParameters.AppendArtifactNameToTargetPath =
                 AgentKnobs.EnableIncompatibleBuildArtifactsPathResolution.GetValue(context).AsBoolean();
 
+            downloadParameters.SkipInvalidArtifactNames = downloadOption == DownloadOptions.MultiDownload &&
+                useStrictValidation;
+
             context.OutputExternal(StringUtil.Loc("DownloadArtifactTo", targetPath));
             await server.DownloadAsyncV2(context, downloadParameters, downloadOption, token);
             context.Output(StringUtil.Loc("DownloadArtifactFinished"));
         }
 
-        private string CreateDirectoryIfDoesntExist(string targetPath)
+        private string CreateDirectoryIfDoesntExist(AgentTaskPluginExecutionContext context, string targetPath)
         {
             string fullPath = Path.GetFullPath(targetPath);
+            // Also covers the optional clean-up of this folder.
+            fullPath = PluginFileAccessGuard.CheckPath(context, fullPath, write: true);
             bool dirExists = Directory.Exists(fullPath);
             if (!dirExists)
             {
