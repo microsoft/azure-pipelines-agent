@@ -548,6 +548,12 @@ namespace Agent.Sdk.Knob
             new PipelineFeatureSource("EnableArtifactNameValidation"),
             new BuiltInDefaultKnobSource("false"));
 
+        public static readonly Knob EnableArtifactNameValidationTelemetry = new Knob(
+            nameof(EnableArtifactNameValidationTelemetry),
+            "Report strict artifact name validation failures without enabling enforcement.",
+            new PipelineFeatureSource("EnableArtifactNameValidationTelemetry"),
+            new BuiltInDefaultKnobSource("false"));
+
         public static readonly Knob EnableTarSymlinkValidation = new Knob(
             nameof(EnableTarSymlinkValidation),
             "Enable TAR symlink validation.",

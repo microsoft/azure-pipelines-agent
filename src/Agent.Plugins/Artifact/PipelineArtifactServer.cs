@@ -195,7 +195,8 @@ namespace Agent.Plugins
                         throw new InvalidOperationException($"Invalid {nameof(downloadParameters.ProjectRetrievalOptions)}!");
                     }
 
-                    artifacts = FilterInvalidArtifactNames(context, downloadParameters, artifacts);
+                    var nameValidator = new ArtifactNameValidator(context, "DownloadPipelineArtifact@1");
+                    artifacts = FilterInvalidArtifactNames(context, nameValidator, artifacts, PipelineArtifactV1ResourceTypes);
 
                     IEnumerable<BuildArtifact> pipelineArtifacts = artifacts.Where(a => string.Equals(a.Resource.Type, PipelineArtifactConstants.PipelineArtifact, StringComparison.OrdinalIgnoreCase));
                     if (!pipelineArtifacts.Any())
@@ -240,19 +241,24 @@ namespace Agent.Plugins
             context.SetVariable("DownloadPipelineArtifactResourceTypes", PipelineArtifactConstants.PipelineArtifact);
         }
 
+        private static readonly HashSet<string> PipelineArtifactV1ResourceTypes = new HashSet<string>(
+            new[] { PipelineArtifactConstants.PipelineArtifact },
+            StringComparer.OrdinalIgnoreCase);
+
+        private static readonly HashSet<string> DownloadableResourceTypes = new HashSet<string>(
+            new[] { PipelineArtifactConstants.Container, PipelineArtifactConstants.PipelineArtifact, PipelineArtifactConstants.FileShareArtifact },
+            StringComparer.OrdinalIgnoreCase);
+
+        // Validates names in service order, only for artifacts of types the caller downloads; all other artifacts pass through unchanged.
         private static List<BuildArtifact> FilterInvalidArtifactNames(
             AgentTaskPluginExecutionContext context,
-            ArtifactDownloadParameters downloadParameters,
-            List<BuildArtifact> artifacts)
+            ArtifactNameValidator nameValidator,
+            List<BuildArtifact> artifacts,
+            HashSet<string> validatedResourceTypes)
         {
-            if (!AgentKnobs.EnableArtifactNameValidation.GetValue(context).AsBoolean())
-            {
-                return artifacts;
-            }
-
             return artifacts.Where(artifact =>
             {
-                if (PipelineArtifactPathHelper.IsValidArtifactName(artifact.Name, useStrictValidation: true))
+                if (!validatedResourceTypes.Contains(artifact.Resource?.Type ?? string.Empty) || nameValidator.IsValid(artifact.Name))
                 {
                     return true;
                 }
@@ -267,6 +273,7 @@ namespace Agent.Plugins
             AgentTaskPluginExecutionContext context,
             ArtifactDownloadParameters downloadParameters,
             DownloadOptions downloadOptions,
+            ArtifactNameValidator nameValidator,
             CancellationToken cancellationToken)
         {
             VssConnection connection = context.VssConnection;
@@ -297,7 +304,7 @@ namespace Agent.Plugins
                     throw new InvalidOperationException($"Invalid {nameof(downloadParameters.ProjectRetrievalOptions)}!");
                 }
 
-                artifacts = FilterInvalidArtifactNames(context, downloadParameters, artifacts);
+                artifacts = FilterInvalidArtifactNames(context, nameValidator, artifacts, DownloadableResourceTypes);
 
                 IEnumerable<BuildArtifact> buildArtifacts = artifacts.Where(a => string.Equals(a.Resource.Type, PipelineArtifactConstants.Container, StringComparison.OrdinalIgnoreCase));
                 IEnumerable<BuildArtifact> pipelineArtifacts = artifacts.Where(a => string.Equals(a.Resource.Type, PipelineArtifactConstants.PipelineArtifact, StringComparison.OrdinalIgnoreCase));

@@ -3,7 +3,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using Agent.Sdk;
+using Agent.Sdk.Knob;
 
 namespace Agent.Plugins.PipelineArtifact
 {
@@ -23,12 +26,73 @@ namespace Agent.Plugins.PipelineArtifact
 
         public static bool IsValidArtifactName(string artifactName, bool useStrictValidation = false)
         {
-            if (useStrictValidation && (string.IsNullOrEmpty(artifactName) || artifactName.Trim('.', ' ').Length == 0))
+            if (useStrictValidation && IsEmptyOrDotsAndSpaces(artifactName))
             {
                 return false;
             }
 
             return !artifactName.Any(c => ForbiddenArtifactNameCharsSet.Contains(c));
+        }
+
+        internal static bool IsEmptyOrDotsAndSpaces(string artifactName) =>
+            string.IsNullOrEmpty(artifactName) || artifactName.Trim('.', ' ').Length == 0;
+
+        internal static string GetInvalidCharacters(string artifactName) =>
+            artifactName == null ? string.Empty : new string(
+                (IsEmptyOrDotsAndSpaces(artifactName) ? artifactName : artifactName.Where(ForbiddenArtifactNameCharsSet.Contains))
+                .Distinct().ToArray());
+    }
+
+    internal sealed class ArtifactNameValidator
+    {
+        private readonly AgentTaskPluginExecutionContext context;
+        private readonly string taskName;
+        private readonly bool telemetryEnabled;
+
+        internal ArtifactNameValidator(AgentTaskPluginExecutionContext context, string taskName)
+        {
+            this.context = context;
+            this.taskName = taskName;
+            Enforce = AgentKnobs.EnableArtifactNameValidation.GetValue(context).AsBoolean();
+            telemetryEnabled = AgentKnobs.EnableArtifactNameValidationTelemetry.GetValue(context).AsBoolean();
+        }
+
+        internal bool Enforce { get; }
+
+        internal bool IsValid(string artifactName, bool hasLegacyValidation = false)
+        {
+            if (Enforce || telemetryEnabled)
+            {
+                if (PipelineArtifactPathHelper.IsValidArtifactName(artifactName, useStrictValidation: true))
+                {
+                    return true;
+                }
+
+                if (telemetryEnabled)
+                {
+                    try
+                    {
+                        context.PublishTelemetry(PipelineArtifactConstants.AzurePipelinesAgent, "ArtifactNameValidation", new Dictionary<string, string>
+                        {
+                            ["TaskName"] = taskName,
+                            ["Outcome"] = "Invalid",
+                            ["InvalidCharacters"] = PipelineArtifactPathHelper.GetInvalidCharacters(artifactName),
+                            ["EnforcementEnabled"] = Enforce.ToString()
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        Trace.TraceWarning($"Could not publish artifact name validation telemetry ({ex.GetType().Name}).");
+                    }
+                }
+
+                if (Enforce)
+                {
+                    return false;
+                }
+            }
+
+            return !hasLegacyValidation || PipelineArtifactPathHelper.IsValidArtifactName(artifactName);
         }
     }
 }
