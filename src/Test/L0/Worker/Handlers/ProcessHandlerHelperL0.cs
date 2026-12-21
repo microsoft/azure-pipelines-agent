@@ -2,8 +2,12 @@
 // Licensed under the MIT License.
 
 using Xunit;
+using System;
 using System.Collections.Generic;
 using Moq;
+using Microsoft.TeamFoundation.DistributedTask.WebApi;
+using Microsoft.VisualStudio.Services.Agent;
+using Microsoft.VisualStudio.Services.Agent.Tests;
 using Microsoft.VisualStudio.Services.Agent.Worker;
 using Microsoft.VisualStudio.Services.Agent.Worker.Handlers;
 
@@ -266,17 +270,83 @@ namespace Test.L0.Worker.Handlers
             };
             var mockContext = CreateMockExecContext(validateEnvVarSubstitution);
 
-            var (isValid, telemetry) = ProcessHandlerHelper.ValidateInputArgumentsV2(mockContext.Object, inputArgs, testEnv, false);
+            var (isValid, _) = ProcessHandlerHelper.ValidateInputArgumentsV2(mockContext.Object, inputArgs, testEnv, false);
 
             Assert.Equal(expectedIsValid, isValid);
-            if (validateEnvVarSubstitution)
+        }
+
+        [Theory]
+        [InlineData("%var:~0%", false, false, true, false)]
+        [InlineData("%var:~0%", false, true, true, true)]
+        [InlineData("%var:~0%", true, false, false, false)]
+        [InlineData("%var:~0%", true, true, false, true)]
+        [InlineData("%var:~0,1%", true, true, true, false)]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker.Handlers")]
+        public void ArgsValidation_EnvVarSubstitution_Flags(string inputArgs, bool validateEnvVarSubstitution, bool envVarSubstitutionTelemetry, bool expectedIsValid, bool expectedTelemetry)
+        {
+            var testEnv = new Dictionary<string, string> { { "var", "1 & echo 23" } };
+            var mockContext = CreateMockExecContext(validateEnvVarSubstitution, envVarSubstitutionTelemetry);
+
+            var (isValidV1, telemetryV1) = ProcessHandlerHelper.ValidateInputArguments(inputArgs, testEnv, mockContext.Object);
+            var (isValidV2, telemetryV2) = ProcessHandlerHelper.ValidateInputArgumentsV2(mockContext.Object, inputArgs, testEnv, false);
+
+            Assert.Equal(expectedIsValid, isValidV1);
+            Assert.Equal(expectedIsValid, isValidV2);
+            foreach (var telemetry in new[] { telemetryV1, telemetryV2 })
             {
-                Assert.Equal(!expectedIsValid, (bool)telemetry["blockedByEnvVarSubstitution"]);
+                Assert.Equal(expectedTelemetry, telemetry != null);
+                if (expectedTelemetry)
+                {
+                    Assert.True((bool)telemetry["blockedByEnvVarSubstitution"]);
+                    Assert.Equal(validateEnvVarSubstitution, (bool)telemetry["envVarSubstitutionValidationEnabled"]);
+                    Assert.True((bool)telemetry["argsValidationEnabled"]);
+                    Assert.Equal(1, ((Dictionary<string, int>)telemetry["invalidSymbols"])["&"]);
+                    Assert.Equal(1, (int)telemetry["invalidSymbolsCount"]);
+                    Assert.False(telemetry.ContainsKey("removedSymbols"));
+                }
             }
-            else
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker.Handlers")]
+        public void ArgsValidation_EnvVarSubstitution_TelemetryHasRunIds()
+        {
+            using var hostContext = new TestHostContext(this);
+            string planId = Guid.NewGuid().ToString();
+            string jobId = Guid.NewGuid().ToString();
+            var variables = new Variables(hostContext, new Dictionary<string, VariableValue>
             {
-                Assert.Null(telemetry);
-            }
+                [Constants.Variables.System.PlanId] = planId,
+                [Constants.Variables.System.JobId] = jobId
+            }, out _);
+            var mockContext = CreateMockExecContext(validateEnvVarSubstitution: false, envVarSubstitutionTelemetry: true);
+            mockContext.Setup(x => x.Variables).Returns(variables);
+            var testEnv = new Dictionary<string, string> { { "var", "1 & echo 23" } };
+
+            var (_, telemetry) = ProcessHandlerHelper.ValidateInputArgumentsV2(mockContext.Object, "%var:~0%", testEnv, false);
+
+            Assert.Equal(planId, telemetry["PlanId"]);
+            Assert.Equal(jobId, telemetry["JobId"]);
+        }
+
+        [Theory]
+        [InlineData(false, 0)]
+        [InlineData(true, 1)]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker.Handlers")]
+        public void ArgsValidationV1_EnvVarSubstitution_AuditWarningOnlyWhenValidating(bool validateEnvVarSubstitution, int expectedWarnings)
+        {
+            var testEnv = new Dictionary<string, string> { { "var", "1 & echo 23" } };
+            var mockContext = CreateMockExecContext(validateEnvVarSubstitution, envVarSubstitutionTelemetry: true);
+            mockContext.Setup(x => x.GetVariableValueOrDefault("AZP_75787_ENABLE_NEW_LOGIC")).Returns("false");
+
+            var (isValid, telemetry) = ProcessHandlerHelper.ValidateInputArguments("%var:~0%", testEnv, mockContext.Object);
+
+            Assert.True(isValid);
+            Assert.False((bool)telemetry["argsValidationEnabled"]);
+            mockContext.Verify(x => x.AddIssue(It.IsAny<Microsoft.TeamFoundation.DistributedTask.WebApi.Issue>()), Times.Exactly(expectedWarnings));
         }
 
         [Theory]
@@ -321,20 +391,6 @@ namespace Test.L0.Worker.Handlers
             Assert.Equal(expectedIsValid, isValid);
         }
 
-        [Fact]
-        [Trait("Level", "L0")]
-        [Trait("Category", "Worker.Handlers")]
-        public void ArgsValidationV1_EnvVarSubstitution_Fails()
-        {
-            var testEnv = new Dictionary<string, string> { { "var", "1 & echo 23" } };
-            var mockContext = CreateMockExecContext(validateEnvVarSubstitution: true);
-
-            var (isValid, telemetry) = ProcessHandlerHelper.ValidateInputArguments("%var:~0%", testEnv, mockContext.Object);
-
-            Assert.False(isValid);
-            Assert.True((bool)telemetry["blockedByEnvVarSubstitution"]);
-        }
-
         private Mock<IExecutionContext> CreateMockExecContext()
         {
             var mockContext = new Mock<IExecutionContext>();
@@ -343,12 +399,15 @@ namespace Test.L0.Worker.Handlers
             return mockContext;
         }
 
-        private Mock<IExecutionContext> CreateMockExecContext(bool validateEnvVarSubstitution)
+        private Mock<IExecutionContext> CreateMockExecContext(bool validateEnvVarSubstitution, bool envVarSubstitutionTelemetry = false)
         {
             var mockContext = CreateMockExecContext();
             mockContext
                 .Setup(x => x.GetVariableValueOrDefault("DistributedTask.Agent.ValidateCmdEnvVarSubstitution"))
                 .Returns(validateEnvVarSubstitution ? "true" : "false");
+            mockContext
+                .Setup(x => x.GetVariableValueOrDefault("DistributedTask.Agent.ValidateCmdEnvVarSubstitutionTelemetry"))
+                .Returns(envVarSubstitutionTelemetry ? "true" : "false");
 
             return mockContext;
         }

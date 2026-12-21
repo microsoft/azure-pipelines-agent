@@ -683,6 +683,12 @@ namespace Agent.Sdk.Knob
             new PipelineFeatureSource("ValidateCmdEnvVarSubstitution"),
             new BuiltInDefaultKnobSource("false"));
 
+        public static readonly Knob ValidateCmdEnvVarSubstitutionTelemetry = new Knob(
+            nameof(ValidateCmdEnvVarSubstitutionTelemetry),
+            "Publishes telemetry for the ValidateCmdEnvVarSubstitution check; on its own it doesn't fail steps",
+            new PipelineFeatureSource("ValidateCmdEnvVarSubstitutionTelemetry"),
+            new BuiltInDefaultKnobSource("false"));
+
         public static readonly Knob DisableDrainQueuesAfterTask = new Knob(
             nameof(DisableDrainQueuesAfterTask),
             "Forces the agent to disable draining queues after each task",

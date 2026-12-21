@@ -328,8 +328,6 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Handlers
             context.Debug($"Enable args validation audit: '{enableAudit}'");
             var enableTelemetry = AgentKnobs.ProcessHandlerTelemetry.GetValue(context).AsBoolean();
             context.Debug($"Enable telemetry: '{enableTelemetry}'");
-            var validateEnvVarSubstitution = AgentKnobs.ValidateCmdEnvVarSubstitution.GetValue(context).AsBoolean();
-            context.Debug($"Validate cmd env var substitution: '{validateEnvVarSubstitution}'");
 
             if (enableValidation || enableAudit || enableTelemetry)
             {
@@ -366,18 +364,13 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Handlers
                     }
                 }
 
-                if (validateEnvVarSubstitution)
+                var (isValid, substitutionTelemetry) = ValidateCmdEnvVarSubstitution(inputArgs, environment, workingDirectory, context);
+                if (!isValid && enableAudit && !enableValidation)
                 {
-                    var (isValid, substitutionTelemetry) = ValidateCmdEnvVarSubstitution(inputArgs, environment, workingDirectory, context);
-                    if (!isValid && enableAudit && !enableValidation)
-                    {
-                        AddAuditIssue(context);
-                    }
-
-                    return (isValid || !enableValidation, substitutionTelemetry);
+                    AddAuditIssue(context);
                 }
 
-                return (true, null);
+                return (isValid || !enableValidation, substitutionTelemetry);
             }
             else
             {
@@ -417,14 +410,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Handlers
                 }
             }
 
-            var validateEnvVarSubstitution = AgentKnobs.ValidateCmdEnvVarSubstitution.GetValue(context).AsBoolean();
-            context.Debug($"Validate cmd env var substitution: '{validateEnvVarSubstitution}'");
-            if (validateEnvVarSubstitution)
-            {
-                return ValidateCmdEnvVarSubstitution(inputArgs, environment, workingDirectory, context);
-            }
-
-            return (true, null);
+            return ValidateCmdEnvVarSubstitution(inputArgs, environment, workingDirectory, context);
         }
 
         private static (bool, Dictionary<string, object>) ValidateCmdEnvVarSubstitution(
@@ -433,22 +419,36 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Handlers
             string workingDirectory,
             IExecutionContext context)
         {
+            var validate = AgentKnobs.ValidateCmdEnvVarSubstitution.GetValue(context).AsBoolean();
+            var publishTelemetry = AgentKnobs.ValidateCmdEnvVarSubstitutionTelemetry.GetValue(context).AsBoolean();
+            context.Debug($"Validate cmd env var substitution: '{validate}', telemetry: '{publishTelemetry}'");
+            if (!validate && !publishTelemetry)
+            {
+                return (true, null);
+            }
+
             var (expandedArgs, envExpandTelemetry) = ExpandCmdEnv(inputArgs, environment, expandEnvVarSubstitution: true, workingDirectory);
             var (sanitizedArgs, sanitizationTelemetry) = CmdArgsSanitizer.SanitizeArguments(expandedArgs);
             bool isValid = sanitizedArgs == expandedArgs;
             context.Debug($"Env var substitution check: valid='{isValid}', substitutions='{envExpandTelemetry.EnvVarSubstitutionsExpanded}'");
 
-            var telemetry = new Dictionary<string, object>
+            Dictionary<string, object> telemetry = null;
+            if (publishTelemetry && !isValid)
             {
-                ["blockedByEnvVarSubstitution"] = !isValid,
-                ["envVarSubstitutionsExpanded"] = envExpandTelemetry.EnvVarSubstitutionsExpanded
-            };
-            if (sanitizationTelemetry != null)
-            {
-                telemetry.AddRange(sanitizationTelemetry.ToDictionary());
+                telemetry = new Dictionary<string, object>
+                {
+                    ["blockedByEnvVarSubstitution"] = true,
+                    ["envVarSubstitutionsExpanded"] = envExpandTelemetry.EnvVarSubstitutionsExpanded,
+                    ["envVarSubstitutionValidationEnabled"] = validate,
+                    ["argsValidationEnabled"] = AgentKnobs.ProcessHandlerSecureArguments.GetValue(context).AsBoolean(),
+                    ["invalidSymbols"] = sanitizationTelemetry?.RemovedSymbols,
+                    ["invalidSymbolsCount"] = sanitizationTelemetry?.RemovedSymbolsCount ?? 0,
+                    ["PlanId"] = context.Variables?.System_PlanId,
+                    ["JobId"] = context.Variables?.System_JobId
+                };
             }
 
-            return (isValid, telemetry);
+            return (isValid || !validate, telemetry);
         }
 
         private static void AddAuditIssue(IExecutionContext context)
