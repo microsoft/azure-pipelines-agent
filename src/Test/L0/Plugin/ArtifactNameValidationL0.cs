@@ -37,6 +37,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
         private const string TelemetryKnobVariable = "DistributedTask.Agent.EnableArtifactNameValidationTelemetry";
         private const string TelemetryCommand = "##vso[telemetry.publish area=AzurePipelinesAgent;feature=ArtifactNameValidation]";
         private const string StrictError = "ArtifactNameIsNotValidWithStrictValidation";
+        private const string TestJobId = "11111111-2222-3333-4444-555555555555";
+        private const string TestPlanId = "66666666-7777-8888-9999-000000000000";
         private readonly string target = Path.Combine(TestUtil.GetSrcPath(), "Test", "TestResults", Guid.NewGuid().ToString("N"));
         private readonly ConcurrentQueue<string> output = new ConcurrentQueue<string>();
         private readonly Mock<BuildHttpClient> client;
@@ -374,6 +376,23 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
         }
 
         [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public void MissingJobAndPlanIdsAreReportedAsEmpty(bool enforce)
+        {
+            var context = Context(enforce.ToString());
+            context.Variables[TelemetryKnobVariable] = "true";
+            context.Variables.Remove("system.jobId");
+            context.Variables.Remove("system.planId");
+
+            Assert.Equal(!enforce, new ArtifactNameValidator(context, "DownloadBuildArtifacts@1").IsValid("bad/name"));
+            AssertValidationEvent(Assert.Single(ValidationTelemetry()), "DownloadBuildArtifacts@1", "/", enforce, string.Empty, string.Empty);
+            Assert.Empty(Errors());
+        }
+
+        [Theory]
         [InlineData("..")]
         [InlineData(" . . ")]
         [Trait("Level", "L0")]
@@ -665,6 +684,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
             context.Variables["system.servertype"] = "Hosted";
             context.Variables["system.teamProjectId"] = context.Inputs["project"];
             context.Variables["build.buildId"] = "1";
+            context.Variables["system.jobId"] = TestJobId;
+            context.Variables["system.planId"] = TestPlanId;
             if (flag != null) context.Variables[KnobVariable] = flag;
             return context;
         }
@@ -703,7 +724,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
         private List<string> ValidationTelemetry() => output.Where(line =>
             line.StartsWith(TelemetryCommand, StringComparison.Ordinal)).ToList();
 
-        private static void AssertValidationEvent(string line, string task, string invalidCharacters, bool enforce)
+        private static void AssertValidationEvent(string line, string task, string invalidCharacters, bool enforce,
+            string jobId = TestJobId, string planId = TestPlanId)
         {
             Assert.True(Command.TryParse(line, false, out Command command));
             var properties = JObject.Parse(command.Data);
@@ -711,7 +733,9 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
             Assert.Equal("Invalid", (string)properties["Outcome"]);
             Assert.Equal(invalidCharacters, (string)properties["InvalidCharacters"]);
             Assert.Equal(enforce.ToString(), (string)properties["EnforcementEnabled"]);
-            Assert.Equal(4, properties.Count);
+            Assert.Equal(jobId, (string)properties["JobId"]);
+            Assert.Equal(planId, (string)properties["PlanId"]);
+            Assert.Equal(6, properties.Count);
         }
 
         private sealed class ContainerServer : IAsyncDisposable

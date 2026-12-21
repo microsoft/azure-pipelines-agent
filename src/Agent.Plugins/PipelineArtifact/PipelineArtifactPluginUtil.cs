@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Linq;
 using Agent.Sdk;
 using Agent.Sdk.Knob;
+using Microsoft.TeamFoundation.DistributedTask.WebApi;
 
 namespace Agent.Plugins.PipelineArtifact
 {
@@ -77,7 +78,9 @@ namespace Agent.Plugins.PipelineArtifact
                             ["TaskName"] = taskName,
                             ["Outcome"] = "Invalid",
                             ["InvalidCharacters"] = PipelineArtifactPathHelper.GetInvalidCharacters(artifactName),
-                            ["EnforcementEnabled"] = Enforce.ToString()
+                            ["EnforcementEnabled"] = Enforce.ToString(),
+                            ["JobId"] = context.Variables.GetValueOrDefault(WellKnownDistributedTaskVariables.JobId)?.Value ?? string.Empty,
+                            ["PlanId"] = context.Variables.GetValueOrDefault(WellKnownDistributedTaskVariables.PlanId)?.Value ?? string.Empty
                         });
                     }
                     catch (Exception ex)
