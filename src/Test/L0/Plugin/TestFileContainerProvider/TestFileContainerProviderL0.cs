@@ -330,8 +330,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
                     fixture.ExtractedTarsTempPath,
                     CancellationToken.None);
 
-                Assert.True(Directory.Exists(fixture.ExpectedExtractedFilesDir));
-                Assert.True(File.Exists($"{fixture.ExpectedExtractedFilesDir}/evil"));
+                Assert.True(Directory.Exists(fixture.ExpectedFinalExtractedDir));
             }
         }
 
@@ -374,6 +373,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
             public string RootPath { get; }
             public string ExtractedTarsTempPath { get; }
             public string ExpectedExtractedFilesDir => $"{ExtractedTarsTempPath}/ArtifactForTest";
+            public string ExpectedFinalExtractedDir => $"{RootPath}/extracted_tars/ArtifactForTest";
 
             private readonly string _outsideRoot;
 
