@@ -463,6 +463,7 @@ namespace Agent.Plugins
             tracer.Info(StringUtil.Loc("TarSearchStart"));
 
             bool enableTarSymlinkValidation = AgentKnobs.EnableTarSymlinkValidation.GetValue(context).AsBoolean();
+            bool telemetrySent = false;
 
             int tarsFoundCount = 0;
 
@@ -489,7 +490,11 @@ namespace Agent.Plugins
                             }
                             catch
                             {
-                                PublishTarSymlinkTelemetry(context, enableTarSymlinkValidation);
+                                if (!telemetrySent)
+                                {
+                                    PublishTarSymlinkTelemetry(context);
+                                    telemetrySent = true;
+                                }
                                 throw;
                             }
                         }
@@ -516,7 +521,11 @@ namespace Agent.Plugins
                         }
                         catch
                         {
-                            PublishTarSymlinkTelemetry(context, enableTarSymlinkValidation);
+                            if (!telemetrySent)
+                            {
+                                PublishTarSymlinkTelemetry(context);
+                                telemetrySent = true;
+                            }
                         }
                     }
 
@@ -591,19 +600,19 @@ namespace Agent.Plugins
             }
         }
 
-        private static void PublishTarSymlinkTelemetry(AgentTaskPluginExecutionContext context, bool enforced)
+        private static void PublishTarSymlinkTelemetry(AgentTaskPluginExecutionContext context)
         {
             try
             {
                 context.PublishTelemetry("AzurePipelinesAgent", "TarSymlinkValidationAudit", new Dictionary<string, string>
                 {
-                    { "EnforceOn", enforced.ToString() },
                     { "PlanId", context.Variables?.GetValueOrDefault("system.planid")?.Value ?? string.Empty },
                     { "JobId", context.Variables?.GetValueOrDefault("system.jobid")?.Value ?? string.Empty }
                 });
             }
             catch
             {
+                context.Debug("Failed to publish TAR symlink telemetry.");
             }
         }
 
