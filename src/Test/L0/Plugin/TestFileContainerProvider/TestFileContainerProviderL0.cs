@@ -307,7 +307,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
         [Trait("Level", "L0")]
         [Trait("Category", "Plugin")]
         [Trait("SkipOn", "windows")]
-        public void ExtractTarsIfPresent_TelemetryOnlyDoesNotRejectOrCleanUp()
+        public void ExtractTarsIfPresent_ValidationOffDoesNotRejectOrCleanUp()
         {
             if (PlatformUtil.RunningOnWindows)
             {
@@ -318,7 +318,6 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
             using (var fixture = new ExtractTarsFixture())
             {
                 AgentTaskPluginExecutionContext context = new AgentTaskPluginExecutionContext(hostContext.GetTrace());
-                context.Variables["DistributedTask.Agent.EnableTarSymlinkValidationTelemetry"] = new VariableValue("true");
 
                 string tarArtifactPath = fixture.CreateTarWithOutsideSymlink();
                 var provider = new FileContainerProvider(null, context.CreateArtifactsTracer());
@@ -331,40 +330,6 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
                     CancellationToken.None);
 
                 Assert.True(Directory.Exists(fixture.ExpectedFinalExtractedDir));
-            }
-        }
-
-        [Fact]
-        [Trait("Level", "L0")]
-        [Trait("Category", "Plugin")]
-        [Trait("SkipOn", "windows")]
-        public void ExtractTarsIfPresent_TelemetryAndValidationBothRejectAndCleanUp()
-        {
-            if (PlatformUtil.RunningOnWindows)
-            {
-                return;
-            }
-
-            using (TestHostContext hostContext = new TestHostContext(this))
-            using (var fixture = new ExtractTarsFixture())
-            {
-                AgentTaskPluginExecutionContext context = new AgentTaskPluginExecutionContext(hostContext.GetTrace());
-                context.Variables["DistributedTask.Agent.EnableTarSymlinkValidation"] = new VariableValue("true");
-                context.Variables["DistributedTask.Agent.EnableTarSymlinkValidationTelemetry"] = new VariableValue("true");
-
-                string tarArtifactPath = fixture.CreateTarWithOutsideSymlink();
-                var provider = new FileContainerProvider(null, context.CreateArtifactsTracer());
-
-                Assert.Throws<Exception>(() =>
-                    provider.ExtractTarsIfPresent(
-                        context,
-                        new[] { tarArtifactPath },
-                        fixture.RootPath,
-                        fixture.ExtractedTarsTempPath,
-                        CancellationToken.None));
-
-                Assert.False(File.Exists(tarArtifactPath));
-                Assert.False(Directory.Exists(fixture.ExpectedExtractedFilesDir));
             }
         }
 

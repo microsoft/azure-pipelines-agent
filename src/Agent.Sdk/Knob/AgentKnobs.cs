@@ -554,12 +554,6 @@ namespace Agent.Sdk.Knob
             new PipelineFeatureSource("EnableTarSymlinkValidation"),
             new BuiltInDefaultKnobSource("false"));
 
-        public static readonly Knob EnableTarSymlinkValidationTelemetry = new Knob(
-            nameof(EnableTarSymlinkValidationTelemetry),
-            "Enable TAR symlink validation telemetry.",
-            new PipelineFeatureSource("EnableTarSymlinkValidationTelemetry"),
-            new BuiltInDefaultKnobSource("false"));
-
         public static readonly Knob EnableIncompatibleBuildArtifactsPathResolution = new Knob(
             nameof(EnableIncompatibleBuildArtifactsPathResolution),
             "Return DownloadBuildArtifactsV1 target path resolution behavior back to how it was originally implemented. This breaks back compatibility with DownloadBuildArtifactsV0.",

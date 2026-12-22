@@ -463,7 +463,6 @@ namespace Agent.Plugins
             tracer.Info(StringUtil.Loc("TarSearchStart"));
 
             bool enableTarSymlinkValidation = AgentKnobs.EnableTarSymlinkValidation.GetValue(context).AsBoolean();
-            bool enableTarSymlinkValidationTelemetry = AgentKnobs.EnableTarSymlinkValidationTelemetry.GetValue(context).AsBoolean();
 
             int tarsFoundCount = 0;
 
@@ -490,10 +489,7 @@ namespace Agent.Plugins
                             }
                             catch
                             {
-                                if (enableTarSymlinkValidationTelemetry)
-                                {
-                                    PublishTarSymlinkTelemetry(context, enableTarSymlinkValidation);
-                                }
+                                PublishTarSymlinkTelemetry(context, enableTarSymlinkValidation);
                                 throw;
                             }
                         }
@@ -514,16 +510,13 @@ namespace Agent.Plugins
                     {
                         ExtractTar(fileArtifactPath, extractedFilesDir, context);
 
-                        if (enableTarSymlinkValidationTelemetry)
+                        try
                         {
-                            try
-                            {
-                                ValidateSymbolicLinks(extractedFilesDir, extractedFilesDir);
-                            }
-                            catch
-                            {
-                                PublishTarSymlinkTelemetry(context, enableTarSymlinkValidation);
-                            }
+                            ValidateSymbolicLinks(extractedFilesDir, extractedFilesDir);
+                        }
+                        catch
+                        {
+                            PublishTarSymlinkTelemetry(context, enableTarSymlinkValidation);
                         }
                     }
 
