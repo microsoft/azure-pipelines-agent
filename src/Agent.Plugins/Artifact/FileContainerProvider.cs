@@ -463,6 +463,7 @@ namespace Agent.Plugins
             tracer.Info(StringUtil.Loc("TarSearchStart"));
 
             bool enableTarSymlinkValidation = AgentKnobs.EnableTarSymlinkValidation.GetValue(context).AsBoolean();
+            bool enableTarSymlinkValidationTelemetry = AgentKnobs.EnableTarSymlinkValidationTelemetry.GetValue(context).AsBoolean();
 
             int tarsFoundCount = 0;
 
@@ -482,7 +483,19 @@ namespace Agent.Plugins
                         try
                         {
                             ExtractTar(fileArtifactPath, extractedFilesDir, context);
-                            ValidateSymbolicLinks(extractedFilesDir, extractedFilesDir);
+
+                            try
+                            {
+                                ValidateSymbolicLinks(extractedFilesDir, extractedFilesDir);
+                            }
+                            catch
+                            {
+                                if (enableTarSymlinkValidationTelemetry)
+                                {
+                                    PublishTarSymlinkTelemetry(context, enableTarSymlinkValidation);
+                                }
+                                throw;
+                            }
                         }
                         catch
                         {
@@ -500,6 +513,18 @@ namespace Agent.Plugins
                     else
                     {
                         ExtractTar(fileArtifactPath, extractedFilesDir, context);
+
+                        if (enableTarSymlinkValidationTelemetry)
+                        {
+                            try
+                            {
+                                ValidateSymbolicLinks(extractedFilesDir, extractedFilesDir);
+                            }
+                            catch
+                            {
+                                PublishTarSymlinkTelemetry(context, enableTarSymlinkValidation);
+                            }
+                        }
                     }
 
                     try
@@ -570,6 +595,22 @@ namespace Agent.Plugins
             if (extractionStderr.Length != 0 || extractionProcess.ExitCode != 0)
             {
                 throw new Exception(StringUtil.Loc("TarExtractionError", tarArchivePath, extractionStderr));
+            }
+        }
+
+        private static void PublishTarSymlinkTelemetry(AgentTaskPluginExecutionContext context, bool enforced)
+        {
+            try
+            {
+                context.PublishTelemetry("AzurePipelinesAgent", "TarSymlinkValidationAudit", new Dictionary<string, string>
+                {
+                    { "EnforceOn", enforced.ToString() },
+                    { "PlanId", context.Variables?.GetValueOrDefault("system.planid")?.Value ?? string.Empty },
+                    { "JobId", context.Variables?.GetValueOrDefault("system.jobid")?.Value ?? string.Empty }
+                });
+            }
+            catch
+            {
             }
         }
 
