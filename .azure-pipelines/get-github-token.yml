@@ -1,0 +1,22 @@
+# Sets the secret variable GitHubAppToken to a one-hour GitHub App token for microsoft/azure-pipelines-agent.
+# Use only in release runs: the service connection is limited to the release pipeline and release branches.
+parameters:
+- name: keyVaultName
+  type: string
+  default: ADOTAReleaseSecrets
+- name: keyName
+  type: string
+  default: github-app-release
+- name: clientId
+  type: string
+  default: Iv23ctjtHE5umRStFjZ6
+
+steps:
+- task: AzureCLI@2
+  displayName: Get GitHub App token
+  inputs:
+    azureSubscription: ADOTA-github-release-app
+    scriptType: pscore
+    scriptLocation: scriptPath
+    scriptPath: $(Build.SourcesDirectory)/.azure-pipelines/scripts/get-github-app-token.ps1
+    arguments: -KeyVaultName ${{ parameters.keyVaultName }} -KeyName ${{ parameters.keyName }} -ClientId ${{ parameters.clientId }}

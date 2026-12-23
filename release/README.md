@@ -28,7 +28,14 @@ branch. Before using such a branch as a source, cherry-pick the release-branch
 support changes onto it.
 
 **Build Stage Only** still allows building non-release branches without creating
-a release. CI and PR validation retain their synthetic test-release behavior.
+a release and does not request a GitHub token. CI and PR validation runs never
+write to GitHub: they create the
+release branch as a dry run, build the triggering commit, and skip the GitHub
+release.
+
+Release runs authenticate to GitHub as a GitHub App with a short-lived token.
+Release branches created before this change still expect the old GitHub token
+variable; cherry-pick this change onto such a branch before using it as a source.
 
 Select **Skip GitHub release creation** to skip publishing the GitHub prerelease
 and its `assets.json` attachment. It is off by default. The release branch and

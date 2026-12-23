@@ -73,7 +73,7 @@ extends:
   template: /.azure-pipelines/pipeline.yml@self
   parameters:
     pipelineTemplate: Official
-    branch: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.releaseBranch'] ]
+    branch: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.buildBranch'] ]
     test: ${{ not(parameters.skipTests) }}
     sign: true
     publishArtifacts: true
@@ -174,6 +174,11 @@ extends:
               $releaseBranch = "releases/$agentVersion"
               Write-Host "releaseBranch = $releaseBranch"
               Write-Host "##vso[task.setVariable variable=releaseBranch;isOutput=true]$releaseBranch"
+
+              # Test runs don't push a release branch to GitHub, so they build the triggering commit.
+              $buildBranch = if ($isTestRun) { '' } else { $releaseBranch }
+              Write-Host "buildBranch = $buildBranch"
+              Write-Host "##vso[task.setVariable variable=buildBranch;isOutput=true]$buildBranch"
             }
 
           env:
@@ -211,16 +216,26 @@ extends:
           inputs:
             version: "24.x"
 
+        # CI and PR test runs must not reference the GitHub App service connection or write to GitHub.
+        - ${{ if and(notIn(variables['Build.Reason'], 'IndividualCI', 'PullRequest'), not(parameters.buildStageOnly)) }}:
+          - template: /.azure-pipelines/get-github-token.yml@self
+
         - script: |
             set -e
             cd release
             npm ci
 
             npm test
-            node createReleaseBranch.js "$RELEASE_TARGET_VERSION" --branch="$SOURCE_BRANCH" --derivedFrom=${{ parameters.derivedFrom }} --targetCommitId=$(Build.SourceVersion)
+            dryrun=""
+            if [ "$IS_TEST_RUN" = "True" ]; then
+              dryrun="--dryrun"
+            fi
+            node createReleaseBranch.js "$RELEASE_TARGET_VERSION" --branch="$SOURCE_BRANCH" --derivedFrom=${{ parameters.derivedFrom }} --targetCommitId=$(Build.SourceVersion) $dryrun
           env:
             EDITOR: cat
-            PAT: $(GithubToken)
+            ${{ if and(notIn(variables['Build.Reason'], 'IndividualCI', 'PullRequest'), not(parameters.buildStageOnly)) }}:
+              GITHUB_TOKEN: $(GitHubAppToken)
+            IS_TEST_RUN: $(IsTestRun)
             RELEASE_TARGET_VERSION: $(AgentVersion)
             SOURCE_BRANCH: $(SourceBranch)
           displayName: Push release branch to GitHub
@@ -254,6 +269,7 @@ extends:
 
           - task: PowerShell@2
             displayName: Switch to release branch
+            condition: and(succeeded(), ne(variables.IsTestRun, 'True'))
             inputs:
               filePath: .azure-pipelines/scripts/switch-branch.ps1
             env:
@@ -338,103 +354,49 @@ extends:
               node fillReleaseNotesTemplate.js $(AgentVersion)
             displayName: Fill release notes
 
-          # Create agent release on Github
-          - powershell: |
-              Write-Host "Creating github release."
-              $releaseNotes = [System.IO.File]::ReadAllText("$(Build.SourcesDirectory)\releaseNote.md")
-              $releaseData = @{
-                tag_name = "v$(AgentVersion)";
-                target_commitish = "$(ReleaseBranch)";
-                name = "v$(AgentVersion)";
-                body = $releaseNotes;
-                draft = $false;
-                prerelease = $true;
-              }
-              $releaseParams = @{
-                Uri = "https://api.github.com/repos/Microsoft/azure-pipelines-agent/releases";
-                Method = 'POST';
-                Headers = @{
-                  Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("vsts:$(GithubToken)"));
+          # Create agent release on Github. Test runs and skipGitHubRelease runs don't reference the GitHub App.
+          - ${{ if and(notIn(variables['Build.Reason'], 'IndividualCI', 'PullRequest'), not(parameters.buildStageOnly), not(parameters.skipGitHubRelease)) }}:
+            - template: /.azure-pipelines/get-github-token.yml@self
+
+            - powershell: |
+                Write-Host "Creating github release."
+                $authorization = "Bearer $env:GITHUB_TOKEN"
+                $releaseNotes = [System.IO.File]::ReadAllText("$(Build.SourcesDirectory)\releaseNote.md")
+                $releaseData = @{
+                  tag_name = "v$(AgentVersion)";
+                  target_commitish = "$(ReleaseBranch)";
+                  name = "v$(AgentVersion)";
+                  body = $releaseNotes;
+                  draft = $false;
+                  prerelease = $true;
                 }
-                ContentType = 'application/json';
-                Body = (ConvertTo-Json $releaseData -Compress)
-              }
-              [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-              $releaseCreated = Invoke-RestMethod @releaseParams
-              Write-Host $releaseCreated
-              $releaseId = $releaseCreated.id
-              Write-Host "##vso[task.setVariable variable=releaseId;isoutput=true]$releaseId"
-              $assets = [System.IO.File]::ReadAllText("$(Build.SourcesDirectory)\assets.json").Replace("<AGENT_VERSION>","$(AgentVersion)")
-              $assetsParams = @{
-                Uri = "https://uploads.github.com/repos/Microsoft/azure-pipelines-agent/releases/$releaseId/assets?name=assets.json"
-                Method = 'POST';
-                Headers = @{
-                  Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("vsts:$(GithubToken)"));
+                $releaseParams = @{
+                  Uri = "https://api.github.com/repos/Microsoft/azure-pipelines-agent/releases";
+                  Method = 'POST';
+                  Headers = @{
+                    Authorization = $authorization;
+                  }
+                  ContentType = 'application/json';
+                  Body = (ConvertTo-Json $releaseData -Compress)
                 }
-                ContentType = 'application/octet-stream';
-                Body = [system.Text.Encoding]::UTF8.GetBytes($assets)
-              }
-              Invoke-RestMethod @assetsParams
-            displayName: Create agent release on Github
-            name: create_github_release
-            condition: and(succeeded(), not(${{ parameters.skipGitHubRelease }}))
-
-          # Delete test agent release
-          - powershell: |
-              Write-Host "Deleting test github release."
-              $releaseId = $(create_github_release.releaseId) 
-              
-              $releaseParams = @{
-                Uri = "https://api.github.com/repos/Microsoft/azure-pipelines-agent/releases/$releaseId";
-                Method = 'DELETE';
-                Headers = @{
-                  Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("vsts:$(GithubToken)"));
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                $releaseCreated = Invoke-RestMethod @releaseParams
+                Write-Host $releaseCreated
+                $releaseId = $releaseCreated.id
+                $assets = [System.IO.File]::ReadAllText("$(Build.SourcesDirectory)\assets.json").Replace("<AGENT_VERSION>","$(AgentVersion)")
+                $assetsParams = @{
+                  Uri = "https://uploads.github.com/repos/Microsoft/azure-pipelines-agent/releases/$releaseId/assets?name=assets.json"
+                  Method = 'POST';
+                  Headers = @{
+                    Authorization = $authorization;
+                  }
+                  ContentType = 'application/octet-stream';
+                  Body = [system.Text.Encoding]::UTF8.GetBytes($assets)
                 }
-                ContentType = 'application/json';
-              }
-              [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-              $releaseDeleted = Invoke-RestMethod @releaseParams
-              Write-Host $releaseDeleted.Id
-            displayName: Delete test agent release from Github
-            condition: and(succeeded(), eq(variables.IsTestRun, 'True'), not(${{ parameters.skipGitHubRelease }}))
-
-      - stage: Cleanup_Release_Branch
-        displayName: Cleanup Release Branch
-        dependsOn:
-        - Verify_release
-        - Create_Release_Branch
-        - Release
-        condition: always()
-        jobs:
-        - job: Delete_Release_Branch
-          displayName: Delete Release Branch
-          variables:
-            IsTestRun: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.isTestRun'] ]
-          condition: eq(variables.IsTestRun, 'True')
-
-          pool:
-            name: 1ES-ABTT-Shared-Pool
-            image: abtt-ubuntu-2404
-            os: linux
-          steps:
-          - checkout: self
-
-          - powershell: |
-              git config --global user.email "azure-pipelines-bot@microsoft.com"
-              git config --global user.name "azure-pipelines-bot"
-              git status
-
-              $testBranch = "releases/3.000.999"
-              $testTag = "v3.000.999"
-              
-              if (git ls-remote --heads origin $testBranch) { 
-                git -c credential.helper='!f() { echo "username=pat"; echo "password=$(GithubToken)"; };f' push origin --delete $testBranch
-              }
-              
-              if (git ls-remote --tags origin $testTag) { 
-                git -c credential.helper='!f() { echo "username=pat"; echo "password=$(GithubToken)"; };f' push --delete origin $testTag
-              }
-            displayName: Clean up test release branch
+                Invoke-RestMethod @assetsParams
+              displayName: Create agent release on Github
+              env:
+                GITHUB_TOKEN: $(GitHubAppToken)
 
       - stage: CreatePRs
         dependsOn:
@@ -461,6 +423,7 @@ extends:
 
           - task: PowerShell@2
             displayName: Switch to release branch
+            condition: and(succeeded(), ne(variables.IsTestRun, 'True'))
             inputs:
               pwsh: true
               filePath: .azure-pipelines/scripts/switch-branch.ps1
