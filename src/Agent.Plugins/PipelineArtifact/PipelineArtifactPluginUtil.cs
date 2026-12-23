@@ -48,54 +48,64 @@ namespace Agent.Plugins.PipelineArtifact
     {
         private readonly AgentTaskPluginExecutionContext context;
         private readonly string taskName;
-        private readonly bool telemetryEnabled;
+        private bool telemetrySent;
 
         internal ArtifactNameValidator(AgentTaskPluginExecutionContext context, string taskName)
         {
             this.context = context;
             this.taskName = taskName;
             Enforce = AgentKnobs.EnableArtifactNameValidation.GetValue(context).AsBoolean();
-            telemetryEnabled = AgentKnobs.EnableArtifactNameValidationTelemetry.GetValue(context).AsBoolean();
         }
 
         internal bool Enforce { get; }
 
         internal bool IsValid(string artifactName, bool hasLegacyValidation = false)
         {
-            if (Enforce || telemetryEnabled)
+            try
             {
-                if (PipelineArtifactPathHelper.IsValidArtifactName(artifactName, useStrictValidation: true))
+                if (!StrictCheck(artifactName))
                 {
-                    return true;
-                }
-
-                if (telemetryEnabled)
-                {
-                    try
+                    // Report at most one invalid name per task run to keep telemetry volume bounded.
+                    if (!telemetrySent)
                     {
-                        context.PublishTelemetry(PipelineArtifactConstants.AzurePipelinesAgent, "ArtifactNameValidation", new Dictionary<string, string>
-                        {
-                            ["TaskName"] = taskName,
-                            ["Outcome"] = "Invalid",
-                            ["InvalidCharacters"] = PipelineArtifactPathHelper.GetInvalidCharacters(artifactName),
-                            ["EnforcementEnabled"] = Enforce.ToString(),
-                            ["JobId"] = context.Variables.GetValueOrDefault(WellKnownDistributedTaskVariables.JobId)?.Value ?? string.Empty,
-                            ["PlanId"] = context.Variables.GetValueOrDefault(WellKnownDistributedTaskVariables.PlanId)?.Value ?? string.Empty
-                        });
+                        telemetrySent = true;
+                        PublishInvalidNameTelemetry(artifactName);
                     }
-                    catch (Exception ex)
+
+                    if (Enforce)
                     {
-                        Trace.TraceWarning($"Could not publish artifact name validation telemetry ({ex.GetType().Name}).");
+                        return false;
                     }
                 }
-
-                if (Enforce)
-                {
-                    return false;
-                }
+            }
+            catch (Exception ex)
+            {
+                Trace.TraceWarning($"Strict artifact name validation failed ({ex.GetType().Name}); using legacy validation.");
             }
 
             return !hasLegacyValidation || PipelineArtifactPathHelper.IsValidArtifactName(artifactName);
+        }
+
+        // Overridable in tests to simulate a failure inside the strict check.
+        internal Func<string, bool> StrictCheck { get; set; } =
+            name => PipelineArtifactPathHelper.IsValidArtifactName(name, useStrictValidation: true);
+
+        private void PublishInvalidNameTelemetry(string artifactName)
+        {
+            try
+            {
+                context.PublishTelemetry(PipelineArtifactConstants.AzurePipelinesAgent, "ArtifactNameValidation", new Dictionary<string, string>
+                {
+                    ["TaskName"] = taskName,
+                    ["InvalidCharacters"] = PipelineArtifactPathHelper.GetInvalidCharacters(artifactName),
+                    ["JobId"] = context.Variables.GetValueOrDefault(WellKnownDistributedTaskVariables.JobId)?.Value ?? string.Empty,
+                    ["PlanId"] = context.Variables.GetValueOrDefault(WellKnownDistributedTaskVariables.PlanId)?.Value ?? string.Empty
+                });
+            }
+            catch (Exception ex)
+            {
+                Trace.TraceWarning($"Could not publish artifact name validation telemetry ({ex.GetType().Name}).");
+            }
         }
     }
 }
