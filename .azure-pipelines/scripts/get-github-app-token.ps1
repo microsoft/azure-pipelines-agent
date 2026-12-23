@@ -13,6 +13,14 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Azure Pipelines leaves $(Name) unexpanded when the pipeline variable is not defined.
+foreach ($name in 'KeyVaultName', 'KeyName', 'ClientId') {
+    $value = (Get-Variable -Name $name -ValueOnly).Trim()
+    if (-not $value -or $value -like '$(*') {
+        throw "-$name is not set. Define the GitHubApp* pipeline variables on the release pipeline."
+    }
+}
+
 function ConvertTo-Base64Url([byte[]] $Bytes) {
     [Convert]::ToBase64String($Bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
 }

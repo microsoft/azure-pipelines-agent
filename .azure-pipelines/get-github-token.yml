@@ -1,16 +1,9 @@
 # Sets the secret variable GitHubAppToken to a one-hour GitHub App token for microsoft/azure-pipelines-agent.
 # Use only in release runs: the service connection is limited to the release pipeline and release branches.
-parameters:
-- name: keyVaultName
-  type: string
-  default: ADOTAReleaseSecrets
-- name: keyName
-  type: string
-  default: github-app-release
-- name: clientId
-  type: string
-  default: Iv23ctjtHE5umRStFjZ6
-
+# Requires these pipeline variables on the release pipeline definition:
+#   GitHubAppKeyVaultName - Key Vault that holds the GitHub App private key
+#   GitHubAppKeyName      - Key Vault key name of the GitHub App private key
+#   GitHubAppClientId     - GitHub App Client ID
 steps:
 - task: AzureCLI@2
   displayName: Get GitHub App token
@@ -19,4 +12,4 @@ steps:
     scriptType: pscore
     scriptLocation: scriptPath
     scriptPath: $(Build.SourcesDirectory)/.azure-pipelines/scripts/get-github-app-token.ps1
-    arguments: -KeyVaultName ${{ parameters.keyVaultName }} -KeyName ${{ parameters.keyName }} -ClientId ${{ parameters.clientId }}
+    arguments: -KeyVaultName '$(GitHubAppKeyVaultName)' -KeyName '$(GitHubAppKeyName)' -ClientId '$(GitHubAppClientId)'

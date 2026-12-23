@@ -34,6 +34,8 @@ release branch as a dry run, build the triggering commit, and skip the GitHub
 release.
 
 Release runs authenticate to GitHub as a GitHub App with a short-lived token.
+The release pipeline definition must define the non-secret pipeline variables
+`GitHubAppKeyVaultName`, `GitHubAppKeyName`, and `GitHubAppClientId`.
 Release branches created before this change still expect the old GitHub token
 variable; cherry-pick this change onto such a branch before using it as a source.
 
