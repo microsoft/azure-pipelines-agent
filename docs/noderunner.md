@@ -4,12 +4,15 @@ Agent tasks can be implemented in PowerShell or Node. Use Node 24 as the runner 
 
 ## Node runner support
 
-| Node version | Status |
-|--------------|--------|
-| 20 | End-of-life; included only in `vsts-agent` for backward compatibility. Migrate tasks to Node 24. |
-| 24 | Recommended task runner. |
+The package changes below start with agent version 5.283.0 and apply across Azure DevOps Services when a release containing them is marked **Latest** on the [releases page](https://github.com/microsoft/azure-pipelines-agent/releases). The rollout target for agents 5.283.1 and 5.284.0 is **January 20, 2027** (tentative).
 
-The `pipelines-agent` package bundles only Node 24 and is not produced for Windows x86 or Linux ARM32, where Node 24 has no official build; `vsts-agent` bundles Node 20 and Node 24, subject to platform availability. Missing legacy runners are not automatically downloaded.
+| Node version | Package changes | Azure DevOps Services rollout (tentative) |
+|--------------|-----------------|-------------------------------------------|
+| 6, 10, 16 | Removed from `vsts-agent` and no longer downloaded automatically. [Manual installation](#manual-runner-installation-paths) is still possible. | January 20, 2027, when marked **Latest** |
+| 20 | Removed from `pipelines-agent`; still bundled in `vsts-agent` for backward compatibility. | January 20, 2027, when marked **Latest** |
+| 24 | Recommended; the only runner bundled in `pipelines-agent`. | January 20, 2027, when marked **Latest** |
+
+The `pipelines-agent` package is not produced for Windows x86 or Linux ARM32, where Node 24 has no official build.
 Container startup uses Node 24 when the agent's Node 20 runner is absent; the container image must support that runtime or provide its own Node.js through the `com.azure.dev.pipelines.agent.handler.node.path` image label.
 See [Agent packages and Node versions](agentpackages.md) for the runtimes included in each package.
 
