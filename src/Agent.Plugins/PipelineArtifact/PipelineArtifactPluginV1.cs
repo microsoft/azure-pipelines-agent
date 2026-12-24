@@ -127,10 +127,10 @@ namespace Agent.Plugins.PipelineArtifact
                     artifactName = normalizedJobIdentifier;
                 }
 
-                bool useStrictValidation = AgentKnobs.EnableArtifactNameValidation.GetValue(context).AsBoolean();
-                if (!PipelineArtifactPathHelper.IsValidArtifactName(artifactName, useStrictValidation))
+                var nameValidator = new ArtifactNameValidator(context, "PublishPipelineArtifact@1");
+                if (!nameValidator.IsValid(artifactName, hasLegacyValidation: true))
                 {
-                    throw new ArgumentException(useStrictValidation
+                    throw new ArgumentException(nameValidator.Enforce
                         ? StringUtil.Loc("ArtifactNameIsNotValidWithStrictValidation", artifactName)
                         : StringUtil.Loc("ArtifactNameIsNotValid", artifactName));
                 }
@@ -345,8 +345,7 @@ namespace Agent.Plugins.PipelineArtifact
             }
 
             if (!string.IsNullOrEmpty(downloadParameters.ArtifactName) &&
-                AgentKnobs.EnableArtifactNameValidation.GetValue(context).AsBoolean() &&
-                !PipelineArtifactPathHelper.IsValidArtifactName(downloadParameters.ArtifactName, useStrictValidation: true))
+                !new ArtifactNameValidator(context, "DownloadPipelineArtifact@1").IsValid(downloadParameters.ArtifactName))
             {
                 throw new ArgumentException(StringUtil.Loc("ArtifactNameIsNotValidWithStrictValidation", downloadParameters.ArtifactName));
             }

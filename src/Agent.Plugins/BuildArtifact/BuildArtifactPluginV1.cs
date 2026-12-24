@@ -113,10 +113,8 @@ namespace Agent.Plugins.BuildArtifacts
             var downloadOption = downloadType == "single" ? DownloadOptions.SingleDownload : DownloadOptions.MultiDownload;
 
             // Only a single download uses the artifactName input; downloading all artifacts uses the names returned by the service.
-            bool useStrictValidation = AgentKnobs.EnableArtifactNameValidation.GetValue(context).AsBoolean();
-            if (useStrictValidation &&
-                downloadOption == DownloadOptions.SingleDownload &&
-                !PipelineArtifactPathHelper.IsValidArtifactName(artifactName, useStrictValidation: true))
+            var nameValidator = new ArtifactNameValidator(context, "DownloadBuildArtifacts@1");
+            if (downloadOption == DownloadOptions.SingleDownload && !nameValidator.IsValid(artifactName))
             {
                 throw new ArgumentException(StringUtil.Loc("ArtifactNameIsNotValidWithStrictValidation", artifactName));
             }
@@ -341,10 +339,10 @@ namespace Agent.Plugins.BuildArtifacts
                 AgentKnobs.EnableIncompatibleBuildArtifactsPathResolution.GetValue(context).AsBoolean();
 
             downloadParameters.SkipInvalidArtifactNames = downloadOption == DownloadOptions.MultiDownload &&
-                useStrictValidation;
+                nameValidator.Enforce;
 
             context.OutputExternal(StringUtil.Loc("DownloadArtifactTo", targetPath));
-            await server.DownloadAsyncV2(context, downloadParameters, downloadOption, token);
+            await server.DownloadAsyncV2(context, downloadParameters, downloadOption, nameValidator, token);
             context.Output(StringUtil.Loc("DownloadArtifactFinished"));
         }
 

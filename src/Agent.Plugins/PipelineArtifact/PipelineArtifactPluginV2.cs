@@ -141,11 +141,14 @@ namespace Agent.Plugins.PipelineArtifact
                 throw new InvalidOperationException(StringUtil.Loc("OnPremIsNotSupported"));
             }
 
-            bool useStrictValidation = AgentKnobs.EnableArtifactNameValidation.GetValue(context).AsBoolean();
-            if ((!useStrictValidation || !string.IsNullOrEmpty(artifactName)) &&
-                !PipelineArtifactPathHelper.IsValidArtifactName(artifactName, useStrictValidation))
+            var nameValidator = new ArtifactNameValidator(context, "DownloadPipelineArtifact@2");
+            // An empty selector means download-all; preserve the legacy handling of a null input.
+            bool isValidArtifactName = string.IsNullOrEmpty(artifactName)
+                ? nameValidator.Enforce || PipelineArtifactPathHelper.IsValidArtifactName(artifactName)
+                : nameValidator.IsValid(artifactName, hasLegacyValidation: true);
+            if (!isValidArtifactName)
             {
-                throw new ArgumentException(useStrictValidation
+                throw new ArgumentException(nameValidator.Enforce
                     ? StringUtil.Loc("ArtifactNameIsNotValidWithStrictValidation", artifactName)
                     : StringUtil.Loc("ArtifactNameIsNotValid", artifactName));
             }
@@ -313,10 +316,10 @@ namespace Agent.Plugins.PipelineArtifact
             }
 
             downloadParameters.SkipInvalidArtifactNames = downloadOptions == DownloadOptions.MultiDownload &&
-                useStrictValidation;
+                nameValidator.Enforce;
 
             context.OutputExternal(StringUtil.Loc("DownloadArtifactTo", targetPath));
-            await server.DownloadAsyncV2(context, downloadParameters, downloadOptions, token);
+            await server.DownloadAsyncV2(context, downloadParameters, downloadOptions, nameValidator, token);
             context.Output(StringUtil.Loc("DownloadArtifactFinished"));
         }
 
