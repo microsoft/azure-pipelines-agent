@@ -7,7 +7,9 @@ using System.Text;
 using Agent.Sdk.Knob;
 using Microsoft.TeamFoundation.DistributedTask.WebApi;
 using Microsoft.VisualStudio.Services.Agent.Util;
+using Microsoft.VisualStudio.Services.Agent.Worker.Telemetry;
 using Microsoft.VisualStudio.Services.Common;
+using Newtonsoft.Json;
 
 namespace Microsoft.VisualStudio.Services.Agent.Worker.Handlers
 {
@@ -364,13 +366,13 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Handlers
                     }
                 }
 
-                var (isValid, substitutionTelemetry) = ValidateCmdEnvVarSubstitution(inputArgs, environment, workingDirectory, context);
+                bool isValid = ValidateCmdEnvVarSubstitution(inputArgs, environment, workingDirectory, enableTelemetry, context);
                 if (!isValid && enableAudit && !enableValidation)
                 {
                     AddAuditIssue(context);
                 }
 
-                return (isValid || !enableValidation, substitutionTelemetry);
+                return (isValid || !enableValidation, null);
             }
             else
             {
@@ -410,45 +412,78 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Handlers
                 }
             }
 
-            return ValidateCmdEnvVarSubstitution(inputArgs, environment, workingDirectory, context);
+            return (ValidateCmdEnvVarSubstitution(inputArgs, environment, workingDirectory, canIncludeTelemetry, context), null);
         }
 
-        private static (bool, Dictionary<string, object>) ValidateCmdEnvVarSubstitution(
+        private static bool ValidateCmdEnvVarSubstitution(
             string inputArgs,
             Dictionary<string, string> environment,
             string workingDirectory,
+            bool publishTelemetry,
             IExecutionContext context)
         {
-            var validate = AgentKnobs.ValidateCmdEnvVarSubstitution.GetValue(context).AsBoolean();
-            var publishTelemetry = AgentKnobs.ValidateCmdEnvVarSubstitutionTelemetry.GetValue(context).AsBoolean();
-            context.Debug($"Validate cmd env var substitution: '{validate}', telemetry: '{publishTelemetry}'");
-            if (!validate && !publishTelemetry)
+            try
             {
-                return (true, null);
-            }
+                var validate = AgentKnobs.ValidateCmdEnvVarSubstitution.GetValue(context).AsBoolean();
+                context.Debug($"Validate cmd env var substitution: '{validate}'");
 
-            var (expandedArgs, envExpandTelemetry) = ExpandCmdEnv(inputArgs, environment, expandEnvVarSubstitution: true, workingDirectory);
-            var (sanitizedArgs, sanitizationTelemetry) = CmdArgsSanitizer.SanitizeArguments(expandedArgs);
-            bool isValid = sanitizedArgs == expandedArgs;
-            context.Debug($"Env var substitution check: valid='{isValid}', substitutions='{envExpandTelemetry.EnvVarSubstitutionsExpanded}'");
+                var (expandedArgs, envExpandTelemetry) = ExpandCmdEnv(inputArgs, environment, expandEnvVarSubstitution: true, workingDirectory);
+                var (sanitizedArgs, sanitizationTelemetry) = CmdArgsSanitizer.SanitizeArguments(expandedArgs);
+                bool isValid = sanitizedArgs == expandedArgs;
+                context.Debug($"Env var substitution check: valid='{isValid}', substitutions='{envExpandTelemetry.EnvVarSubstitutionsExpanded}'");
 
-            Dictionary<string, object> telemetry = null;
-            if (publishTelemetry && !isValid)
-            {
-                telemetry = new Dictionary<string, object>
+                if (publishTelemetry && !isValid)
                 {
-                    ["blockedByEnvVarSubstitution"] = true,
-                    ["envVarSubstitutionsExpanded"] = envExpandTelemetry.EnvVarSubstitutionsExpanded,
-                    ["envVarSubstitutionValidationEnabled"] = validate,
-                    ["argsValidationEnabled"] = AgentKnobs.ProcessHandlerSecureArguments.GetValue(context).AsBoolean(),
-                    ["invalidSymbols"] = sanitizationTelemetry?.RemovedSymbols,
-                    ["invalidSymbolsCount"] = sanitizationTelemetry?.RemovedSymbolsCount ?? 0,
-                    ["PlanId"] = context.Variables?.System_PlanId,
-                    ["JobId"] = context.Variables?.System_JobId
-                };
-            }
+                    PublishEnvVarSubstitutionTelemetry(context, () => new Dictionary<string, object>
+                    {
+                        ["envVarSubstitutionsExpanded"] = envExpandTelemetry.EnvVarSubstitutionsExpanded,
+                        ["argsValidationEnabled"] = AgentKnobs.ProcessHandlerSecureArguments.GetValue(context).AsBoolean(),
+                        ["invalidSymbols"] = sanitizationTelemetry?.RemovedSymbols,
+                        ["invalidSymbolsCount"] = sanitizationTelemetry?.RemovedSymbolsCount ?? 0,
+                        ["PlanId"] = context.Variables?.System_PlanId,
+                        ["JobId"] = context.Variables?.System_JobId
+                    });
+                }
 
-            return (isValid || !validate, telemetry);
+                return isValid || !validate;
+            }
+            catch (Exception ex)
+            {
+                context.Debug($"Env var substitution check failed: {ex.Message}");
+                if (publishTelemetry)
+                {
+                    PublishEnvVarSubstitutionTelemetry(context, () => new Dictionary<string, object>
+                    {
+                        ["envVarSubstitutionError"] = ex.Message,
+                        ["envVarSubstitutionErrorStackTrace"] = ex.StackTrace,
+                        ["PlanId"] = context.Variables?.System_PlanId,
+                        ["JobId"] = context.Variables?.System_JobId
+                    });
+                }
+
+                return true;
+            }
+        }
+
+        private static void PublishEnvVarSubstitutionTelemetry(IExecutionContext context, Func<Dictionary<string, object>> getTelemetry)
+        {
+            try
+            {
+                var command = new Command("telemetry", "publish")
+                {
+                    Data = JsonConvert.SerializeObject(getTelemetry(), Formatting.None)
+                };
+                command.Properties.Add("area", "PipelinesTasks");
+                command.Properties.Add("feature", "ProcessHandler");
+
+                var publishTelemetryCommand = new TelemetryCommandExtension();
+                publishTelemetryCommand.Initialize(context.GetHostContext());
+                publishTelemetryCommand.ProcessCommand(context, command);
+            }
+            catch (Exception ex)
+            {
+                context.Debug($"Unable to publish env var substitution telemetry: {ex.Message}");
+            }
         }
 
         private static void AddAuditIssue(IExecutionContext context)

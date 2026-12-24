@@ -679,14 +679,8 @@ namespace Agent.Sdk.Knob
 
         public static readonly Knob ValidateCmdEnvVarSubstitution = new Knob(
             nameof(ValidateCmdEnvVarSubstitution),
-            "Enables checking %NAME:~start,length% and %NAME:search=replace% values in process handler args validation",
+            "Fails process handler args validation when %NAME:~start,length% or %NAME:search=replace% values contain blocked characters",
             new PipelineFeatureSource("ValidateCmdEnvVarSubstitution"),
-            new BuiltInDefaultKnobSource("false"));
-
-        public static readonly Knob ValidateCmdEnvVarSubstitutionTelemetry = new Knob(
-            nameof(ValidateCmdEnvVarSubstitutionTelemetry),
-            "Publishes telemetry for the ValidateCmdEnvVarSubstitution check; on its own it doesn't fail steps",
-            new PipelineFeatureSource("ValidateCmdEnvVarSubstitutionTelemetry"),
             new BuiltInDefaultKnobSource("false"));
 
         public static readonly Knob DisableDrainQueuesAfterTask = new Knob(

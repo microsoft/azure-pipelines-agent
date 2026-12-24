@@ -302,7 +302,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Handlers
                         ExecutionContext.AddIssue(issue);
                     }
                 }
-                if (telemetry != null)
+                if (enableTelemetry && telemetry != null)
                 {
                     PublishTelemetry(telemetry, "ProcessHandler");
                 }

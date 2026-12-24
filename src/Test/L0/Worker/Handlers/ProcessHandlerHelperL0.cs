@@ -4,12 +4,17 @@
 using Xunit;
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 using Moq;
 using Microsoft.TeamFoundation.DistributedTask.WebApi;
 using Microsoft.VisualStudio.Services.Agent;
 using Microsoft.VisualStudio.Services.Agent.Tests;
 using Microsoft.VisualStudio.Services.Agent.Worker;
 using Microsoft.VisualStudio.Services.Agent.Worker.Handlers;
+using Microsoft.VisualStudio.Services.Agent.Worker.Telemetry;
+using Microsoft.VisualStudio.Services.WebPlatform;
+using Newtonsoft.Json.Linq;
 
 namespace Test.L0.Worker.Handlers
 {
@@ -283,29 +288,50 @@ namespace Test.L0.Worker.Handlers
         [InlineData("%var:~0,1%", true, true, true, false)]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker.Handlers")]
-        public void ArgsValidation_EnvVarSubstitution_Flags(string inputArgs, bool validateEnvVarSubstitution, bool envVarSubstitutionTelemetry, bool expectedIsValid, bool expectedTelemetry)
+        public void ArgsValidation_EnvVarSubstitution_FlagAndTelemetry(string inputArgs, bool validateEnvVarSubstitution, bool processHandlerTelemetry, bool expectedIsValid, bool expectedTelemetry)
         {
+            using var hostContext = new TestHostContext(this);
             var testEnv = new Dictionary<string, string> { { "var", "1 & echo 23" } };
-            var mockContext = CreateMockExecContext(validateEnvVarSubstitution, envVarSubstitutionTelemetry);
+            var mockContext = CreateMockExecContext(validateEnvVarSubstitution, processHandlerTelemetry);
+            var events = CaptureTelemetry(hostContext, mockContext);
 
             var (isValidV1, telemetryV1) = ProcessHandlerHelper.ValidateInputArguments(inputArgs, testEnv, mockContext.Object);
-            var (isValidV2, telemetryV2) = ProcessHandlerHelper.ValidateInputArgumentsV2(mockContext.Object, inputArgs, testEnv, false);
+            var (isValidV2, telemetryV2) = ProcessHandlerHelper.ValidateInputArgumentsV2(mockContext.Object, inputArgs, testEnv, processHandlerTelemetry);
 
             Assert.Equal(expectedIsValid, isValidV1);
             Assert.Equal(expectedIsValid, isValidV2);
-            foreach (var telemetry in new[] { telemetryV1, telemetryV2 })
+            Assert.Null(telemetryV1);
+            Assert.Null(telemetryV2);
+            Assert.Equal(expectedTelemetry ? 2 : 0, events.Count);
+            foreach (var telemetry in events)
             {
-                Assert.Equal(expectedTelemetry, telemetry != null);
-                if (expectedTelemetry)
-                {
-                    Assert.True((bool)telemetry["blockedByEnvVarSubstitution"]);
-                    Assert.Equal(validateEnvVarSubstitution, (bool)telemetry["envVarSubstitutionValidationEnabled"]);
-                    Assert.True((bool)telemetry["argsValidationEnabled"]);
-                    Assert.Equal(1, ((Dictionary<string, int>)telemetry["invalidSymbols"])["&"]);
-                    Assert.Equal(1, (int)telemetry["invalidSymbolsCount"]);
-                    Assert.False(telemetry.ContainsKey("removedSymbols"));
-                }
+                Assert.True((bool)telemetry["argsValidationEnabled"]);
+                Assert.Equal(1, (int)((JObject)telemetry["invalidSymbols"])["&"]);
+                Assert.Equal(1L, telemetry["invalidSymbolsCount"]);
+                Assert.False(telemetry.ContainsKey("removedSymbols"));
             }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker.Handlers")]
+        public void ArgsValidation_EnvVarSubstitution_ErrorDoesNotFailStep()
+        {
+            using var hostContext = new TestHostContext(this);
+            var testEnv = new Dictionary<string, string> { { "var", "1 & echo 23" } };
+            var mockContext = CreateMockExecContext();
+            mockContext
+                .Setup(x => x.GetVariableValueOrDefault("DistributedTask.Agent.ValidateCmdEnvVarSubstitution"))
+                .Throws(new InvalidOperationException("test error"));
+            var events = CaptureTelemetry(hostContext, mockContext);
+
+            var (isValidV1, _) = ProcessHandlerHelper.ValidateInputArguments("%var:~0%", testEnv, mockContext.Object);
+            var (isValidV2, _) = ProcessHandlerHelper.ValidateInputArgumentsV2(mockContext.Object, "%var:~0%", testEnv, true);
+
+            Assert.True(isValidV1);
+            Assert.True(isValidV2);
+            Assert.Equal(2, events.Count);
+            Assert.All(events, telemetry => Assert.Equal("test error", telemetry["envVarSubstitutionError"]));
         }
 
         [Fact]
@@ -316,17 +342,17 @@ namespace Test.L0.Worker.Handlers
             using var hostContext = new TestHostContext(this);
             string planId = Guid.NewGuid().ToString();
             string jobId = Guid.NewGuid().ToString();
-            var variables = new Variables(hostContext, new Dictionary<string, VariableValue>
+            var mockContext = CreateMockExecContext(validateEnvVarSubstitution: false);
+            var events = CaptureTelemetry(hostContext, mockContext, new Dictionary<string, VariableValue>
             {
                 [Constants.Variables.System.PlanId] = planId,
                 [Constants.Variables.System.JobId] = jobId
-            }, out _);
-            var mockContext = CreateMockExecContext(validateEnvVarSubstitution: false, envVarSubstitutionTelemetry: true);
-            mockContext.Setup(x => x.Variables).Returns(variables);
+            });
             var testEnv = new Dictionary<string, string> { { "var", "1 & echo 23" } };
 
-            var (_, telemetry) = ProcessHandlerHelper.ValidateInputArgumentsV2(mockContext.Object, "%var:~0%", testEnv, false);
+            ProcessHandlerHelper.ValidateInputArgumentsV2(mockContext.Object, "%var:~0%", testEnv, true);
 
+            var telemetry = Assert.Single(events);
             Assert.Equal(planId, telemetry["PlanId"]);
             Assert.Equal(jobId, telemetry["JobId"]);
         }
@@ -338,15 +364,17 @@ namespace Test.L0.Worker.Handlers
         [Trait("Category", "Worker.Handlers")]
         public void ArgsValidationV1_EnvVarSubstitution_AuditWarningOnlyWhenValidating(bool validateEnvVarSubstitution, int expectedWarnings)
         {
+            using var hostContext = new TestHostContext(this);
             var testEnv = new Dictionary<string, string> { { "var", "1 & echo 23" } };
-            var mockContext = CreateMockExecContext(validateEnvVarSubstitution, envVarSubstitutionTelemetry: true);
+            var mockContext = CreateMockExecContext(validateEnvVarSubstitution);
             mockContext.Setup(x => x.GetVariableValueOrDefault("AZP_75787_ENABLE_NEW_LOGIC")).Returns("false");
+            var events = CaptureTelemetry(hostContext, mockContext);
 
-            var (isValid, telemetry) = ProcessHandlerHelper.ValidateInputArguments("%var:~0%", testEnv, mockContext.Object);
+            var (isValid, _) = ProcessHandlerHelper.ValidateInputArguments("%var:~0%", testEnv, mockContext.Object);
 
             Assert.True(isValid);
-            Assert.False((bool)telemetry["argsValidationEnabled"]);
-            mockContext.Verify(x => x.AddIssue(It.IsAny<Microsoft.TeamFoundation.DistributedTask.WebApi.Issue>()), Times.Exactly(expectedWarnings));
+            Assert.False((bool)Assert.Single(events)["argsValidationEnabled"]);
+            mockContext.Verify(x => x.AddIssue(It.IsAny<Issue>()), Times.Exactly(expectedWarnings));
         }
 
         [Theory]
@@ -399,17 +427,45 @@ namespace Test.L0.Worker.Handlers
             return mockContext;
         }
 
-        private Mock<IExecutionContext> CreateMockExecContext(bool validateEnvVarSubstitution, bool envVarSubstitutionTelemetry = false)
+        private Mock<IExecutionContext> CreateMockExecContext(bool validateEnvVarSubstitution, bool processHandlerTelemetry = true)
         {
             var mockContext = CreateMockExecContext();
             mockContext
                 .Setup(x => x.GetVariableValueOrDefault("DistributedTask.Agent.ValidateCmdEnvVarSubstitution"))
                 .Returns(validateEnvVarSubstitution ? "true" : "false");
             mockContext
-                .Setup(x => x.GetVariableValueOrDefault("DistributedTask.Agent.ValidateCmdEnvVarSubstitutionTelemetry"))
-                .Returns(envVarSubstitutionTelemetry ? "true" : "false");
+                .Setup(x => x.GetVariableValueOrDefault("AZP_75787_ENABLE_COLLECT"))
+                .Returns(processHandlerTelemetry ? "true" : "false");
 
             return mockContext;
+        }
+
+        private static List<Dictionary<string, object>> CaptureTelemetry(TestHostContext hostContext, Mock<IExecutionContext> mockContext, Dictionary<string, VariableValue> variables = null)
+        {
+            var events = new List<Dictionary<string, object>>();
+            var ciService = new Mock<ICustomerIntelligenceServer>();
+            ciService
+                .Setup(x => x.PublishEventsAsync(It.IsAny<CustomerIntelligenceEvent[]>()))
+                .Callback<CustomerIntelligenceEvent[]>(ciEvents => events.AddRange(ciEvents.Select(e => e.Properties)))
+                .Returns(Task.CompletedTask);
+            hostContext.SetSingleton(ciService.Object);
+            hostContext.SetSingleton(new TaskRestrictionsChecker() as ITaskRestrictionsChecker);
+            for (int i = 0; i < 2; i++)
+            {
+                hostContext.EnqueueInstance<IAsyncCommandContext>(new Mock<IAsyncCommandContext>().Object);
+            }
+
+            var authorization = new EndpointAuthorization { Scheme = EndpointAuthorizationSchemes.OAuth };
+            authorization.Parameters[EndpointAuthorizationParameters.AccessToken] = "token";
+            mockContext.Setup(x => x.GetHostContext()).Returns(hostContext);
+            mockContext.Setup(x => x.Restrictions).Returns(new List<TaskRestrictions>());
+            mockContext.Setup(x => x.Variables).Returns(new Variables(hostContext, variables ?? new Dictionary<string, VariableValue>(), out _));
+            mockContext.Setup(x => x.Endpoints).Returns(new List<ServiceEndpoint>
+            {
+                new ServiceEndpoint { Url = new Uri("http://dummyurl"), Name = WellKnownServiceEndpointNames.SystemVssConnection, Authorization = authorization }
+            });
+
+            return events;
         }
     }
 }
