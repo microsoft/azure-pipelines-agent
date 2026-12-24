@@ -3,7 +3,7 @@
 Starting with agent version 5.283.0, the bundled Node.js task runners change:
 
 - Node.js 6, 10, and 16 are removed from `vsts-agent`. Missing legacy runners are no longer downloaded automatically.
-- Node.js 20 is removed from `pipelines-agent`, which bundles only Node.js 24. Node.js 20 remains in `vsts-agent` for backward compatibility.
+- Node.js 20 is removed from `pipelines-agent`, which bundles only Node.js 24.
 - `pipelines-agent` packages for Windows x86 and Linux ARM32 are no longer published because Node.js 24 has no official builds for these platforms. `vsts-agent` remains available.
 
 These changes apply across Azure DevOps Services when a release containing them is marked **Latest** on the [releases page](https://github.com/microsoft/azure-pipelines-agent/releases). The rollout target for agents 5.283.1 and 5.284.0 is **January 20, 2027** (tentative). See [Latest and Pre-release labels for releases](#latest-and-pre-release-labels-for-releases).

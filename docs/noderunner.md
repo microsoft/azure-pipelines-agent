@@ -9,7 +9,7 @@ The package changes below start with agent version 5.283.0 and apply across Azur
 | Node version | Package changes | Azure DevOps Services rollout (tentative) |
 |--------------|-----------------|-------------------------------------------|
 | 6, 10, 16 | Removed from `vsts-agent` and no longer downloaded automatically. [Manual installation](#manual-runner-installation-paths) is still possible. | January 20, 2027, when marked **Latest** |
-| 20 | Removed from `pipelines-agent`; still bundled in `vsts-agent` for backward compatibility. | January 20, 2027, when marked **Latest** |
+| 20 | Removed from `pipelines-agent`. | January 20, 2027, when marked **Latest** |
 | 24 | Recommended; the only runner bundled in `pipelines-agent`. | January 20, 2027, when marked **Latest** |
 
 The `pipelines-agent` package is not produced for Windows x86 or Linux ARM32, where Node 24 has no official build.
@@ -22,20 +22,11 @@ For the Node runner deprecation and removal schedule, see [Node.js runners in Az
 
 ## Migrate tasks to Node 24
 
-Task maintainers should update task dependencies for Node 24 compatibility, declare the `Node24` execution handler in `task.json`, and test the task on Node 24:
+Follow the [Node 24 migration guide](https://github.com/microsoft/azure-pipelines-tasks/blob/master/docs/migrateNode24.md) to upgrade your tasks.
 
-```json
-{
-  "execution": {
-    "Node24": {
-      "target": "index.js"
-    }
-  }
-}
-```
+## Node runner selection and overrides
 
-Use an up-to-date agent on a platform that supports Node 24. With the EOL policy disabled, a Node 20 task handler uses Node 20 and fails if Node 20 is missing or cannot run, unless an explicit override is configured; a Node 24 handler tries Node 24 and then Node 20. Fallback changes the runtime, not the selected handler. If the required runtime cannot run, the task fails rather than falling back to a legacy runner. Global overrides and custom Node paths can change the selection.
-Pipeline users should update to a task version that supports Node 24, or ask the task maintainer to migrate.
+With the EOL policy disabled, a Node 20 task handler uses Node 20 and fails if Node 20 is missing or cannot run, unless an explicit override is configured; a Node 24 handler tries Node 24 and then Node 20. Fallback changes the runtime, not the selected handler. If the required runtime cannot run, the task fails rather than falling back to a legacy runner. Global overrides and custom Node paths can change the selection.
 Installing Node with `NodeTool` changes the version available to pipeline scripts; it does not change a task's execution handler.
 
 Set `AGENT_RESTRICT_EOL_NODE_VERSIONS=true` to run tasks targeting end-of-life agent-managed Node handlers on Node 24. If Node 24 is unavailable or cannot run, the agent fails instead of falling back to Node 20 or an older runner. An explicitly configured custom Node path can override this policy. With the policy disabled, legacy handlers may still use a runner that is present in the selected agent package or manually installed.
