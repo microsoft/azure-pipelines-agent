@@ -196,11 +196,19 @@ extends:
       ################################################################################
         displayName: Create Release Branch
         variables:
-          IsTestRun: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.isTestRun'] ]
-          IsRelease: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.isRelease'] ]
-          ReleaseBranch: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.releaseBranch'] ]
-          AgentVersion: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.agentVersion'] ]
-          SourceBranch: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.sourceBranch'] ]
+        - name: IsTestRun
+          value: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.isTestRun'] ]
+        - name: IsRelease
+          value: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.isRelease'] ]
+        - name: ReleaseBranch
+          value: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.releaseBranch'] ]
+        - name: AgentVersion
+          value: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.agentVersion'] ]
+        - name: SourceBranch
+          value: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.sourceBranch'] ]
+        # GitHub App settings for get-github-token.yml; referenced only where the token is minted.
+        - ${{ if and(notIn(variables['Build.Reason'], 'IndividualCI', 'PullRequest'), not(parameters.buildStageOnly)) }}:
+          - group: ADOTA-GitHub-Release-App
         condition: and(succeeded(), or(eq(variables.IsRelease, 'True'), eq(variables.IsTestRun, 'True')))
 
         pool:
@@ -256,10 +264,17 @@ extends:
             os: windows
             demands: AzurePS
           variables:
-            IsTestRun: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.isTestRun'] ]
-            IsRelease: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.isRelease'] ]
-            ReleaseBranch: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.releaseBranch'] ]
-            AgentVersion: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.agentVersion'] ]
+          - name: IsTestRun
+            value: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.isTestRun'] ]
+          - name: IsRelease
+            value: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.isRelease'] ]
+          - name: ReleaseBranch
+            value: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.releaseBranch'] ]
+          - name: AgentVersion
+            value: $[ stageDependencies.Verify_release.Set_variables.outputs['SetReleaseVariables.agentVersion'] ]
+          # GitHub App settings for get-github-token.yml; referenced only where the token is minted.
+          - ${{ if and(notIn(variables['Build.Reason'], 'IndividualCI', 'PullRequest'), not(parameters.buildStageOnly), not(parameters.skipGitHubRelease)) }}:
+            - group: ADOTA-GitHub-Release-App
           condition: and(succeeded(), or(eq(variables.IsRelease, 'True'), eq(variables.IsTestRun, 'True')))
           steps:
 

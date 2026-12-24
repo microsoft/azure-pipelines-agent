@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 foreach ($name in 'KeyVaultName', 'KeyName', 'ClientId') {
     $value = (Get-Variable -Name $name -ValueOnly).Trim()
     if (-not $value -or $value -like '$(*') {
-        throw "-$name is not set. Define the GitHubApp* pipeline variables on the release pipeline."
+        throw "-$name is not set. Link the ADOTA-GitHub-Release-App variable group to this job and authorize the pipeline to use it."
     }
 }
 
