@@ -4,12 +4,13 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
 
-function loadRelease({ branch = 'master', version = '5.283.2', targetCommitId = 'source-sha', existingBranch = false, releaseError = { status: 404 }, commits, gitError, releaseNotes = '\n## Agent Downloads\n', missingTags = [], releases = ['v5.283.0'], divergedTags = [] } = {}) {
+function loadRelease({ branch = 'master', version = '5.283.2', targetCommitId = 'source-sha', existingBranch = false, releaseError = { status: 404 }, commits, gitError, releaseNotes = '\n## Agent Downloads\n', missingTags = [], releases = ['v5.283.0'], divergedTags = [], dryrun = false, env = { EDITOR: 'cat', GITHUB_TOKEN: 'app-token' } } = {}) {
     const commands = [];
     const writes = [];
     const comparisons = [];
     const queries = [];
-    const options = { branch, targetCommitId, derivedFrom: 'lastMinorRelease' };
+    const graphqlDefaults = [];
+    const options = { branch, targetCommitId, derivedFrom: 'lastMinorRelease', dryrun };
     const octokit = {
         repos: {
             async getReleaseByTag() {
@@ -57,9 +58,12 @@ function loadRelease({ branch = 'master', version = '5.283.2', targetCommitId = 
             execInForeground(command) { commands.push(command); }
         },
         '@octokit/rest': { Octokit: function () { return octokit; } },
-        '@octokit/graphql': { graphql: { defaults: () => async query => {
-            queries.push(query);
-            return { repository: {} };
+        '@octokit/graphql': { graphql: { defaults: defaults => {
+            graphqlDefaults.push(defaults);
+            return async query => {
+                queries.push(query);
+                return { repository: {} };
+            };
         } } },
         'node-fetch': () => {},
         'node-getopt': { create: () => getopt }
@@ -74,10 +78,34 @@ function loadRelease({ branch = 'master', version = '5.283.2', targetCommitId = 
         module,
         __dirname,
         console: { log() {}, error() {} },
-        process: { env: { EDITOR: 'cat' }, exit(code) { throw new Error(`Unexpected process.exit(${code})`); } }
+        process: { env, exit(code) { throw new Error(`Unexpected process.exit(${code})`); } }
     });
-    return { run: () => module.exports.main(), commands, writes, comparisons, queries };
+    return { run: () => module.exports.main(), commands, writes, comparisons, queries, graphqlDefaults };
 }
+
+test('authenticates the PR lookup and push with the GitHub App token without exposing it', async () => {
+    const release = loadRelease();
+    await release.run();
+    assert.equal(release.graphqlDefaults[0].headers.authorization, 'bearer app-token');
+    const push = release.commands.find(command => command.includes(' push '));
+    assert.match(push, /username=x-access-token/);
+    assert.match(push, /password=\$GITHUB_TOKEN/);
+    assert.ok(release.commands.every(command => !command.includes('app-token')));
+});
+
+test('fails before changing files when a release has no GitHub token', async () => {
+    const release = loadRelease({ env: { EDITOR: 'cat' } });
+    await assert.rejects(release.run, /GITHUB_TOKEN/);
+    assert.equal(release.writes.length, 0);
+    assert.equal(release.commands.length, 0);
+});
+
+test('a dry run without a GitHub token skips the PR lookup and makes no changes', async () => {
+    const release = loadRelease({ dryrun: true, env: { EDITOR: 'cat' } });
+    await release.run();
+    assert.equal(release.queries.length, 0);
+    assert.equal(release.writes.length, 0);
+});
 
 for (const branch of ['master', 'releases/5.283.1']) {
     test(`creates a new release from ${branch} at the selected commit`, async () => {
