@@ -65,5 +65,13 @@ namespace Agent.Sdk.SecretMasking
         /// were no failures or <see cref="LegacySecretMasker"/> is being used.
         /// </remarks>
         void PublishMaskingFailureTelemetry(PublishSecretMaskerTelemetryAction publishAction);
+
+        /// <summary>
+        /// Include extra non-sensitive details in the masking failure event:
+        /// top stack frames (method names only), failing input lengths, and
+        /// the shape (length, options, constructs) of failing runtime regexes.
+        /// Never the input or regex text. No-op for <see cref="LegacySecretMasker"/>.
+        /// </summary>
+        void EnableFailureDiagnostics();
     }
 }

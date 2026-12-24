@@ -83,6 +83,11 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
                         jobContext.GetHostContext().SecretMasker.StartTelemetry(_maxSecretMaskerTelemetryUniqueCorrelationIds);
                     }
 
+                    if (AgentKnobs.SendSecretMaskerFailureDiagnostics.GetValue(context).AsBoolean())
+                    {
+                        jobContext.GetHostContext().SecretMasker.EnableFailureDiagnostics();
+                    }
+
                     PackageVersion agentVersion = new PackageVersion(BuildConstants.AgentPackage.Version);
 
                     if (!AgentKnobs.Net8UnsupportedOsWarning.GetValue(context).AsBoolean())

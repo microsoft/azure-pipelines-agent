@@ -196,6 +196,9 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
             Assert.Equal(failures.ToString(CultureInfo.InvariantCulture), eventData["MaskingFailures"]);
             Assert.Equal("TEST001/001.ThrowingPattern", eventData["FailingPatterns"]);
             Assert.Equal(typeof(InvalidOperationException).FullName, eventData["ExceptionTypes"]);
+            Assert.False(eventData.ContainsKey("StackFrames"));
+            Assert.False(eventData.ContainsKey("FailingInputLengths"));
+            Assert.False(eventData.ContainsKey("FailingPatternShapes"));
             Assert.DoesNotContain("BOOM", string.Join(",", eventData.Values));
             Assert.DoesNotContain("secretvalue", string.Join(",", eventData.Values));
 
@@ -219,6 +222,49 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
             lsm.PublishMaskingFailureTelemetry((_, data) => eventData = data);
 
             Assert.Equal("Worker_AddingMaskHint#2", eventData["FailingPatterns"]);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "SecretMasker")]
+        public void OssLoggedSecretMasker_FailureDiagnosticsEnabled_PublishesSafeDetails()
+        {
+            using var ossMasker = new OssSecretMasker(new[] { new ThrowingPattern() });
+            using var lsm = LoggedSecretMasker.Create(ossMasker);
+            ossMasker.AddRegexPattern(new ThrowingPattern(), origin: "Worker_AddingMaskHint");
+            lsm.EnableFailureDiagnostics();
+
+            string input = "secret-ish BOOM1";
+            Assert.Equal("***", lsm.MaskSecrets(input));
+
+            Dictionary<string, string> eventData = null;
+            lsm.PublishMaskingFailureTelemetry((_, data) => eventData = data);
+
+            Assert.Contains("ThrowingPattern.GetMatchIdAndName", eventData["StackFrames"]);
+            Assert.Equal(input.Length.ToString(CultureInfo.InvariantCulture), eventData["FailingInputLengths"]);
+
+            // Only runtime-added regexes get a shape; built-in rules are public.
+            string shape = eventData["FailingPatternShapes"];
+            Assert.StartsWith("Worker_AddingMaskHint#1[len=10 ", shape);
+            Assert.DoesNotContain("TEST001/001", shape);
+
+            foreach (string value in eventData.Values)
+            {
+                Assert.DoesNotContain("BOOM", value);
+                Assert.DoesNotContain("secret-ish", value);
+            }
+        }
+
+        [Theory]
+        [Trait("Level", "L0")]
+        [Trait("Category", "SecretMasker")]
+        [InlineData("abc", "none")]
+        [InlineData(@"(?<=x)abc(?!y)", "lookbehind+lookahead")]
+        [InlineData(@"(a)\1|(?<n>b)\k<n>", "backreference+alternation")]
+        [InlineData(@"(ab)+c", "quantifiedgroup")]
+        public void OssSecretMasker_DescribeRegexFeatures(string pattern, string expected)
+        {
+            Assert.Equal(expected, OssSecretMasker.DescribeRegexFeatures(pattern));
         }
 
         [Fact]

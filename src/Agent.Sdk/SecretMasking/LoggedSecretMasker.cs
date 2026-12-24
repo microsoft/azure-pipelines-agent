@@ -164,6 +164,11 @@ namespace Agent.Sdk.SecretMasking
             (_secretMasker as OssSecretMasker)?.PublishMaskingFailureTelemetry(publishAction);
         }
 
+        public void EnableFailureDiagnostics()
+        {
+            (_secretMasker as OssSecretMasker)?.EnableFailureDiagnostics();
+        }
+
         protected virtual void Dispose(bool disposing)
         {
             if (disposing)

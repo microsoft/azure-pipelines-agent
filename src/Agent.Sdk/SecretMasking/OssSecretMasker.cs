@@ -3,7 +3,9 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Threading;
 
@@ -31,8 +33,9 @@ public sealed class OssSecretMasker : IRawSecretMasker
     private Telemetry _telemetry;
 
     // Patterns paired with a label that is safe to send in telemetry. Labels
-    // never contain pattern text, which may itself embed a secret.
-    private readonly List<(RegexPattern Pattern, string Label)> _patterns = new();
+    // never contain pattern text, which may itself embed a secret. Runtime
+    // patterns (mask hints etc.) are not public, unlike built-in rules.
+    private readonly List<(RegexPattern Pattern, string Label, bool IsRuntime)> _patterns = new();
     private readonly object _patternsLock = new();
     private readonly Dictionary<string, int> _regexCountByOrigin = new(StringComparer.Ordinal);
 
@@ -43,6 +46,13 @@ public sealed class OssSecretMasker : IRawSecretMasker
     private long _maskingFailures;
     private int _failureProbes;
 
+    // Extra details collected only when failure diagnostics are enabled.
+    private const int MaxStackFrames = 5;
+    private volatile bool _failureDiagnostics;
+    private readonly ConcurrentDictionary<string, byte> _stackFrames = new();
+    private readonly ConcurrentDictionary<string, byte> _failingInputLengths = new();
+    private readonly ConcurrentDictionary<string, byte> _failingPatternShapes = new();
+
     public OssSecretMasker(IEnumerable<RegexPattern> patterns = null)
     {
         _secretMasker = new SecretMasker(patterns,
@@ -51,7 +61,7 @@ public sealed class OssSecretMasker : IRawSecretMasker
 
         foreach (RegexPattern pattern in patterns ?? Array.Empty<RegexPattern>())
         {
-            _patterns.Add((pattern, $"{pattern.Id}.{pattern.Name}"));
+            _patterns.Add((pattern, $"{pattern.Id}.{pattern.Name}", false));
         }
     }
 
@@ -99,7 +109,7 @@ public sealed class OssSecretMasker : IRawSecretMasker
         {
             _regexCountByOrigin.TryGetValue(key, out int count);
             _regexCountByOrigin[key] = ++count;
-            _patterns.Add((regexPattern, $"{key}#{count}"));
+            _patterns.Add((regexPattern, $"{key}#{count}", true));
         }
     }
 
@@ -151,13 +161,20 @@ public sealed class OssSecretMasker : IRawSecretMasker
             return;
         }
 
-        (RegexPattern Pattern, string Label)[] patterns;
+        bool diagnostics = _failureDiagnostics;
+        if (diagnostics)
+        {
+            TryAddCapped(_stackFrames, DescribeStackFrames(ex));
+            TryAddCapped(_failingInputLengths, (input?.Length ?? 0).ToString(CultureInfo.InvariantCulture));
+        }
+
+        (RegexPattern Pattern, string Label, bool IsRuntime)[] patterns;
         lock (_patternsLock)
         {
             patterns = _patterns.ToArray();
         }
 
-        foreach (var (pattern, label) in patterns)
+        foreach (var (pattern, label, isRuntime) in patterns)
         {
             try
             {
@@ -167,8 +184,85 @@ public sealed class OssSecretMasker : IRawSecretMasker
             catch (Exception probeEx) when (probeEx is not OutOfMemoryException)
             {
                 TryAddCapped(_failingPatterns, label);
+                if (diagnostics && isRuntime)
+                {
+                    TryAddCapped(_failingPatternShapes, DescribePatternShape(pattern, label));
+                }
             }
         }
+    }
+
+    /// <summary>
+    /// Opts in to collecting extra, non-sensitive failure details (stack
+    /// frames, input lengths, regex shape) for the failure event.
+    /// </summary>
+    public void EnableFailureDiagnostics()
+    {
+        _failureDiagnostics = true;
+    }
+
+    // Method names only; no exception message, which may echo input.
+    private static string DescribeStackFrames(Exception ex)
+    {
+        var frames = new List<string>(MaxStackFrames);
+        foreach (StackFrame frame in new StackTrace(ex, fNeedFileInfo: false).GetFrames())
+        {
+            MethodBase method = frame.GetMethod();
+            if (method == null)
+            {
+                continue;
+            }
+
+            frames.Add($"{method.DeclaringType?.Name}.{method.Name}");
+            if (frames.Count == MaxStackFrames)
+            {
+                break;
+            }
+        }
+
+        return string.Join(">", frames);
+    }
+
+    // Describes a regex without revealing its text, which may embed a secret.
+    private static string DescribePatternShape(RegexPattern pattern, string label)
+    {
+        string options = pattern.RegexOptions.ToString().Replace(", ", "+", StringComparison.Ordinal);
+        return $"{label}[len={pattern.Pattern.Length} opts={options} features={DescribeRegexFeatures(pattern.Pattern)}]";
+    }
+
+    /// <summary>
+    /// Best-effort detection of regex constructs known to stress the .NET
+    /// regex engine. Returns '+'-joined feature names or 'none'.
+    /// </summary>
+    internal static string DescribeRegexFeatures(string pattern)
+    {
+        var features = new List<string>();
+        if (pattern.Contains("(?<=", StringComparison.Ordinal) || pattern.Contains("(?<!", StringComparison.Ordinal))
+        {
+            features.Add("lookbehind");
+        }
+
+        if (pattern.Contains("(?=", StringComparison.Ordinal) || pattern.Contains("(?!", StringComparison.Ordinal))
+        {
+            features.Add("lookahead");
+        }
+
+        if (Regex.IsMatch(pattern, @"\\[1-9]|\\k<"))
+        {
+            features.Add("backreference");
+        }
+
+        if (Regex.IsMatch(pattern, @"(?<!\\)\)[*+?{]"))
+        {
+            features.Add("quantifiedgroup");
+        }
+
+        if (Regex.IsMatch(pattern, @"(?<!\\)\|"))
+        {
+            features.Add("alternation");
+        }
+
+        return features.Count == 0 ? "none" : string.Join("+", features);
     }
 
     private static void TryAddCapped(ConcurrentDictionary<string, byte> set, string value)
@@ -206,7 +300,20 @@ public sealed class OssSecretMasker : IRawSecretMasker
             { "ExceptionTypes", DrainSorted(_exceptionTypes) },
         };
 
+        // Present only when failure diagnostics are enabled.
+        AddIfAny(data, "StackFrames", _stackFrames);
+        AddIfAny(data, "FailingInputLengths", _failingInputLengths);
+        AddIfAny(data, "FailingPatternShapes", _failingPatternShapes);
+
         publishAction("SecretMaskerFailure", data);
+    }
+
+    private static void AddIfAny(Dictionary<string, string> data, string key, ConcurrentDictionary<string, byte> set)
+    {
+        if (!set.IsEmpty)
+        {
+            data[key] = DrainSorted(set);
+        }
     }
 
     private static string DrainSorted(ConcurrentDictionary<string, byte> set)
