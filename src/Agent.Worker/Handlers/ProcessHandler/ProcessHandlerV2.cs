@@ -130,7 +130,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Handlers
                 cmdExe = "cmd.exe";
             }
 
-            string cmdExeArgs = GetCmdExeArgs(cmdExe, command, arguments, disableInlineExecution);
+            string cmdExeArgs = GetCmdExeArgs(cmdExe, command, arguments, disableInlineExecution, workingDirectory);
 
             var sigintTimeout = TimeSpan.FromMilliseconds(AgentKnobs.ProccessSigintTimeout.GetValue(ExecutionContext).AsInt());
             var sigtermTimeout = TimeSpan.FromMilliseconds(AgentKnobs.ProccessSigtermTimeout.GetValue(ExecutionContext).AsInt());
@@ -200,7 +200,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Handlers
             string cmdExe,
             string command,
             string arguments,
-            bool disableInlineExecution)
+            bool disableInlineExecution,
+            string workingDirectory)
         {
             bool enableSecureArguments = AgentKnobs.ProcessHandlerSecureArguments.GetValue(ExecutionContext).AsBoolean();
             ExecutionContext.Debug($"Enable secure arguments: '{enableSecureArguments}'");
@@ -230,6 +231,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Handlers
                 case ArgsProcessingMode.Validation:
                     ValidateScriptArgs(
                         arguments: arguments,
+                        workingDirectory: workingDirectory,
                         enableSecureArguments: enableSecureArguments,
                         enableSecureArgumentsAudit: enableSecureArgumentsAudit,
                         enableTelemetry: enableTelemetry);
@@ -275,6 +277,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Handlers
 
         private void ValidateScriptArgs(
             string arguments,
+            string workingDirectory,
             bool enableSecureArguments,
             bool enableSecureArgumentsAudit,
             bool enableTelemetry)
@@ -282,7 +285,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Handlers
             bool shouldThrow = false;
             try
             {
-                var (isValid, telemetry) = ProcessHandlerHelper.ValidateInputArgumentsV2(ExecutionContext, arguments, Environment, enableTelemetry);
+                var (isValid, telemetry) = ProcessHandlerHelper.ValidateInputArgumentsV2(ExecutionContext, arguments, Environment, enableTelemetry, workingDirectory);
 
                 if (!isValid)
                 {
