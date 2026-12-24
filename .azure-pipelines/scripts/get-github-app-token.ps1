@@ -36,14 +36,21 @@ $vaultToken = az account get-access-token --resource https://vault.azure.net --q
 if ($LASTEXITCODE -ne 0 -or -not $vaultToken) {
     throw 'Could not get an Azure Key Vault access token for the service connection.'
 }
-# No key version in the path: Key Vault signs with the key's current version, so a rotated key
-# is picked up without pipeline changes. The response kid records the version used.
+# Resolve the key's current version so the sign request targets an explicit key version.
+$vaultHeaders = @{ Authorization = "Bearer $vaultToken" }
+$key = Invoke-RestMethod -Method Get `
+    -Uri "https://$KeyVaultName.vault.azure.net/keys/$KeyName`?api-version=7.4" `
+    -Headers $vaultHeaders
+$keyVersion = ($key.key.kid -split '/')[-1]
+if (-not $keyVersion -or $key.attributes.enabled -eq $false) {
+    throw "Key Vault key '$KeyName' has no enabled current version."
+}
 $signature = Invoke-RestMethod -Method Post `
-    -Uri "https://$KeyVaultName.vault.azure.net/keys/$KeyName/sign?api-version=7.4" `
-    -Headers @{ Authorization = "Bearer $vaultToken" } `
+    -Uri "https://$KeyVaultName.vault.azure.net/keys/$KeyName/$keyVersion/sign?api-version=7.4" `
+    -Headers $vaultHeaders `
     -ContentType 'application/json' `
     -Body (@{ alg = 'RS256'; value = (ConvertTo-Base64Url $digest) } | ConvertTo-Json)
-Write-Host "Signed the GitHub App JWT with Key Vault key version $(($signature.kid -split '/')[-1])."
+Write-Host "Signed the GitHub App JWT with Key Vault key version $keyVersion."
 $jwt = "$header.$payload.$($signature.value)"
 Write-Host "##vso[task.setsecret]$jwt"
 
