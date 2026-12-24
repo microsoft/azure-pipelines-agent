@@ -12,7 +12,7 @@ These changes apply across Azure DevOps Services when a release containing them 
 
 | Packages | Bundled Node versions | Description | Azure DevOps Services rollout (tentative) |
 |----------|-----------------------|-------------|-------------------------------------------|
-| `vsts-agent-*` | 20, 24 | Node 20 remains for backward compatibility; use Node 24 for tasks. | January 20, 2027, when marked **Latest** |
+| `vsts-agent-*` | 20, 24 | Upgrade tasks to support Node 24. | January 20, 2027, when marked **Latest** |
 | `pipelines-agent-*` | 24 | Only Node 24 is bundled. | January 20, 2027, when marked **Latest** |
 
 Node 24 has no official build for Windows x86 or Linux ARM32, so no `pipelines-agent` package is produced for these platforms. The `vsts-agent` package remains available for them; migrate to an operating system and architecture supported by Node 24.
