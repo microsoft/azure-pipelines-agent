@@ -224,16 +224,21 @@ extends:
           inputs:
             version: "24.x"
 
+        - script: |
+            set -e
+            cd release
+            npm ci
+            npm test
+          displayName: Install and test release scripts
+
         # CI and PR test runs must not reference the GitHub App service connection or write to GitHub.
+        # Mint the token immediately before its consumer; installation tokens expire after one hour.
         - ${{ if and(notIn(variables['Build.Reason'], 'IndividualCI', 'PullRequest'), not(parameters.buildStageOnly)) }}:
           - template: /.azure-pipelines/get-github-token.yml@self
 
         - script: |
             set -e
             cd release
-            npm ci
-
-            npm test
             dryrun=""
             if [ "$IS_TEST_RUN" = "True" ]; then
               dryrun="--dryrun"
@@ -370,6 +375,7 @@ extends:
             displayName: Fill release notes
 
           # Create agent release on Github. Test runs and skipGitHubRelease runs don't reference the GitHub App.
+          # Mint the token immediately before its consumer; installation tokens expire after one hour.
           - ${{ if and(notIn(variables['Build.Reason'], 'IndividualCI', 'PullRequest'), not(parameters.buildStageOnly), not(parameters.skipGitHubRelease)) }}:
             - template: /.azure-pipelines/get-github-token.yml@self
 
