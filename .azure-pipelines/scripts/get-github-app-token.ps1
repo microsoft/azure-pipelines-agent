@@ -36,11 +36,14 @@ $vaultToken = az account get-access-token --resource https://vault.azure.net --q
 if ($LASTEXITCODE -ne 0 -or -not $vaultToken) {
     throw 'Could not get an Azure Key Vault access token for the service connection.'
 }
+# No key version in the path: Key Vault signs with the key's current version, so a rotated key
+# is picked up without pipeline changes. The response kid records the version used.
 $signature = Invoke-RestMethod -Method Post `
     -Uri "https://$KeyVaultName.vault.azure.net/keys/$KeyName/sign?api-version=7.4" `
     -Headers @{ Authorization = "Bearer $vaultToken" } `
     -ContentType 'application/json' `
     -Body (@{ alg = 'RS256'; value = (ConvertTo-Base64Url $digest) } | ConvertTo-Json)
+Write-Host "Signed the GitHub App JWT with Key Vault key version $(($signature.kid -split '/')[-1])."
 $jwt = "$header.$payload.$($signature.value)"
 Write-Host "##vso[task.setsecret]$jwt"
 
