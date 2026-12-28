@@ -3,9 +3,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
-using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Threading;
 
@@ -16,42 +14,18 @@ namespace Agent.Sdk.SecretMasking;
 public sealed class OssSecretMasker : IRawSecretMasker
 {
     /// <summary>
-    /// Returned in place of the entire input when masking throws, because the
-    /// input cannot be proven free of secrets.
+    /// Replaces the entire input when masking throws. Deliberately different
+    /// from the normal '***' redaction so a line lost to a masker failure can
+    /// be told apart from a masked secret. Must not start with '##' so it is
+    /// never mistaken for a logging command or log formatting prefix.
     /// </summary>
-    internal const string FailedMaskingRedaction = "***";
-
-    /// <summary>
-    /// Re-running every pattern to find the failing one is expensive, so only
-    /// the first few failures are probed. Later failures are still counted.
-    /// </summary>
-    internal const int MaxFailureProbes = 5;
-
-    private const int MaxFailureTelemetryEntries = 10;
+    internal const string FailedMaskingRedaction = "**#**";
 
     private SecretMasker _secretMasker;
     private Telemetry _telemetry;
 
-    // Patterns paired with a label that is safe to send in telemetry. Labels
-    // never contain pattern text, which may itself embed a secret. Runtime
-    // patterns (mask hints etc.) are not public, unlike built-in rules.
-    private readonly List<(RegexPattern Pattern, string Label, bool IsRuntime)> _patterns = new();
-    private readonly object _patternsLock = new();
-    private readonly Dictionary<string, int> _regexCountByOrigin = new(StringComparer.Ordinal);
-
-    // Failure data is collected regardless of telemetry opt-in and written
-    // during read operations, hence interlocked/concurrent state.
-    private readonly ConcurrentDictionary<string, byte> _failingPatterns = new();
-    private readonly ConcurrentDictionary<string, byte> _exceptionTypes = new();
-    private long _maskingFailures;
-    private int _failureProbes;
-
-    // Extra details collected only when failure diagnostics are enabled.
-    private const int MaxStackFrames = 5;
-    private volatile bool _failureDiagnostics;
-    private readonly ConcurrentDictionary<string, byte> _stackFrames = new();
-    private readonly ConcurrentDictionary<string, byte> _failingInputLengths = new();
-    private readonly ConcurrentDictionary<string, byte> _failingPatternShapes = new();
+    // Telemetry for masking failures only; see OssSecretMaskerFailureTelemetry.
+    private readonly OssSecretMaskerFailureTelemetry _failureTelemetry = new();
 
     public OssSecretMasker(IEnumerable<RegexPattern> patterns = null)
     {
@@ -59,10 +33,8 @@ public sealed class OssSecretMasker : IRawSecretMasker
                                          generateCorrelatingIds: true,
                                          defaultRegexRedactionToken: "***");
 
-        foreach (RegexPattern pattern in patterns ?? Array.Empty<RegexPattern>())
-        {
-            _patterns.Add((pattern, $"{pattern.Id}.{pattern.Name}", false));
-        }
+        // Failure telemetry: label built-in rules so a failing one can be named.
+        _failureTelemetry.AddBuiltInPatterns(patterns);
     }
 
     /// <summary>
@@ -79,7 +51,11 @@ public sealed class OssSecretMasker : IRawSecretMasker
         AddRegex(pattern, origin: null);
     }
 
-    internal void AddRegex(string pattern, string origin)
+    /// <param name="origin">
+    /// Where the regex came from (e.g. 'Worker_AddingMaskHint'). Used only to
+    /// label the regex in failure telemetry.
+    /// </param>
+    public void AddRegex(string pattern, string origin)
     {
         // NOTE: This code path is used for regexes sent to the agent via
         // `AgentJobRequestMessage.MaskHints`. The regexes are effectively
@@ -101,16 +77,8 @@ public sealed class OssSecretMasker : IRawSecretMasker
     {
         _secretMasker.AddRegex(regexPattern);
 
-        // Label is '<origin>#<N>' where N is the 1-based position among regexes
-        // added with the same origin, e.g. 'Worker_AddingMaskHint#2' is the
-        // second regex-type mask hint in the job message.
-        string key = string.IsNullOrEmpty(origin) ? "MaskHint" : origin;
-        lock (_patternsLock)
-        {
-            _regexCountByOrigin.TryGetValue(key, out int count);
-            _regexCountByOrigin[key] = ++count;
-            _patterns.Add((regexPattern, $"{key}#{count}", true));
-        }
+        // Failure telemetry: label the regex so a failing one can be named.
+        _failureTelemetry.AddRuntimePattern(regexPattern, origin);
     }
 
     public void AddValue(string test)
@@ -140,9 +108,12 @@ public sealed class OssSecretMasker : IRawSecretMasker
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // The masker could not run to completion, so nothing in the input
-            // can be emitted safely.
-            RecordMaskingFailure(ex, input);
+            // A bug in Microsoft.Security.Utilities or the .NET regex engine
+            // (root cause still unknown) must not fail the job. Masking did not
+            // complete, so no part of the input is known to be safe: fail
+            // closed by redacting all of it. OutOfMemoryException is not caught
+            // because the process cannot reliably continue after it.
+            _failureTelemetry.RecordFailure(ex, input);
             return FailedMaskingRedaction;
         }
         finally
@@ -151,177 +122,23 @@ public sealed class OssSecretMasker : IRawSecretMasker
         }
     }
 
-    private void RecordMaskingFailure(Exception ex, string input)
-    {
-        Interlocked.Increment(ref _maskingFailures);
-        TryAddCapped(_exceptionTypes, ex.GetType().FullName);
-
-        if (Interlocked.Increment(ref _failureProbes) > MaxFailureProbes)
-        {
-            return;
-        }
-
-        bool diagnostics = _failureDiagnostics;
-        if (diagnostics)
-        {
-            TryAddCapped(_stackFrames, DescribeStackFrames(ex));
-            TryAddCapped(_failingInputLengths, (input?.Length ?? 0).ToString(CultureInfo.InvariantCulture));
-        }
-
-        (RegexPattern Pattern, string Label, bool IsRuntime)[] patterns;
-        lock (_patternsLock)
-        {
-            patterns = _patterns.ToArray();
-        }
-
-        foreach (var (pattern, label, isRuntime) in patterns)
-        {
-            try
-            {
-                using var probe = new SecretMasker(new[] { pattern }, generateCorrelatingIds: false);
-                probe.MaskSecrets(input);
-            }
-            catch (Exception probeEx) when (probeEx is not OutOfMemoryException)
-            {
-                TryAddCapped(_failingPatterns, label);
-                if (diagnostics && isRuntime)
-                {
-                    TryAddCapped(_failingPatternShapes, DescribePatternShape(pattern, label));
-                }
-            }
-        }
-    }
-
     /// <summary>
-    /// Opts in to collecting extra, non-sensitive failure details (stack
-    /// frames, input lengths, regex shape) for the failure event.
-    /// </summary>
-    public void EnableFailureDiagnostics()
-    {
-        _failureDiagnostics = true;
-    }
-
-    // Method names only; no exception message, which may echo input.
-    private static string DescribeStackFrames(Exception ex)
-    {
-        var frames = new List<string>(MaxStackFrames);
-        foreach (StackFrame frame in new StackTrace(ex, fNeedFileInfo: false).GetFrames())
-        {
-            MethodBase method = frame.GetMethod();
-            if (method == null)
-            {
-                continue;
-            }
-
-            frames.Add($"{method.DeclaringType?.Name}.{method.Name}");
-            if (frames.Count == MaxStackFrames)
-            {
-                break;
-            }
-        }
-
-        return string.Join(">", frames);
-    }
-
-    // Describes a regex without revealing its text, which may embed a secret.
-    private static string DescribePatternShape(RegexPattern pattern, string label)
-    {
-        string options = pattern.RegexOptions.ToString().Replace(", ", "+", StringComparison.Ordinal);
-        return $"{label}[len={pattern.Pattern.Length} opts={options} features={DescribeRegexFeatures(pattern.Pattern)}]";
-    }
-
-    /// <summary>
-    /// Best-effort detection of regex constructs known to stress the .NET
-    /// regex engine. Returns '+'-joined feature names or 'none'.
-    /// </summary>
-    internal static string DescribeRegexFeatures(string pattern)
-    {
-        var features = new List<string>();
-        if (pattern.Contains("(?<=", StringComparison.Ordinal) || pattern.Contains("(?<!", StringComparison.Ordinal))
-        {
-            features.Add("lookbehind");
-        }
-
-        if (pattern.Contains("(?=", StringComparison.Ordinal) || pattern.Contains("(?!", StringComparison.Ordinal))
-        {
-            features.Add("lookahead");
-        }
-
-        if (Regex.IsMatch(pattern, @"\\[1-9]|\\k<"))
-        {
-            features.Add("backreference");
-        }
-
-        if (Regex.IsMatch(pattern, @"(?<!\\)\)[*+?{]"))
-        {
-            features.Add("quantifiedgroup");
-        }
-
-        if (Regex.IsMatch(pattern, @"(?<!\\)\|"))
-        {
-            features.Add("alternation");
-        }
-
-        return features.Count == 0 ? "none" : string.Join("+", features);
-    }
-
-    private static void TryAddCapped(ConcurrentDictionary<string, byte> set, string value)
-    {
-        if (set.Count < MaxFailureTelemetryEntries)
-        {
-            set.TryAdd(value, 0);
-        }
-    }
-
-    /// <summary>
-    /// Publishes a single 'SecretMaskerFailure' event summarizing every
-    /// masking failure since the last call, then resets. Does nothing if no
-    /// failures occurred. Unlike <see cref="StopAndPublishTelemetry"/>, this
-    /// does not require telemetry to have been started.
+    /// Failure telemetry: publishes one 'SecretMaskerFailure' event if any
+    /// masking failures occurred since the last call. Independent of
+    /// <see cref="StartTelemetry"/>.
     /// </summary>
     public void PublishMaskingFailureTelemetry(PublishSecretMaskerTelemetryAction publishAction)
     {
-        long failures = Interlocked.Exchange(ref _maskingFailures, 0);
-        if (failures == 0)
-        {
-            return;
-        }
-
-        Interlocked.Exchange(ref _failureProbes, 0);
-        var data = new Dictionary<string, string>
-        {
-            { "Version", SecretMasker.Version.ToString() },
-            { "MaskingFailures", failures.ToString(CultureInfo.InvariantCulture) },
-
-            // Labels of patterns that threw when re-run individually: built-in
-            // rules as 'Id.Name', regexes as '<origin>#<N>'. Never pattern
-            // text or input.
-            { "FailingPatterns", DrainSorted(_failingPatterns) },
-            { "ExceptionTypes", DrainSorted(_exceptionTypes) },
-        };
-
-        // Present only when failure diagnostics are enabled.
-        AddIfAny(data, "StackFrames", _stackFrames);
-        AddIfAny(data, "FailingInputLengths", _failingInputLengths);
-        AddIfAny(data, "FailingPatternShapes", _failingPatternShapes);
-
-        publishAction("SecretMaskerFailure", data);
+        _failureTelemetry.Publish(publishAction);
     }
 
-    private static void AddIfAny(Dictionary<string, string> data, string key, ConcurrentDictionary<string, byte> set)
+    /// <summary>
+    /// Failure telemetry (feature flag 'SendSecretMaskerFailureDiagnostics'):
+    /// include stack frames, input lengths and regex shape in the event.
+    /// </summary>
+    public void EnableFailureDiagnostics()
     {
-        if (!set.IsEmpty)
-        {
-            data[key] = DrainSorted(set);
-        }
-    }
-
-    private static string DrainSorted(ConcurrentDictionary<string, byte> set)
-    {
-        var values = new List<string>(set.Keys);
-        set.Clear();
-        values.Sort(StringComparer.Ordinal);
-        return string.Join(",", values);
+        _failureTelemetry.EnableDiagnostics();
     }
 
     public void StartTelemetry(int maxUniqueCorrelatingIds)

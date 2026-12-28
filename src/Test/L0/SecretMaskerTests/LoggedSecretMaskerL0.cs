@@ -179,10 +179,10 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
             lsm.AddRegex("hint[0-9]+", origin: "test");
             lsm.AddValue("secretvalue", origin: "test");
 
-            int failures = OssSecretMasker.MaxFailureProbes + 2;
+            int failures = OssSecretMaskerFailureTelemetry.MaxFailureProbes + 2;
             for (int i = 0; i < failures; i++)
             {
-                Assert.Equal("***", lsm.MaskSecrets($"secretvalue BOOM{i} HEALTHY1 hint1"));
+                Assert.Equal(OssSecretMasker.FailedMaskingRedaction, lsm.MaskSecrets($"secretvalue BOOM{i} HEALTHY1 hint1"));
             }
 
             Assert.Equal("ok *** *** ***", lsm.MaskSecrets("ok secretvalue HEALTHY1 hint1"));
@@ -216,7 +216,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
             lsm.AddRegex("hint[0-9]+", origin: "Worker_AddingMaskHint");
             ossMasker.AddRegexPattern(new ThrowingPattern(), origin: "Worker_AddingMaskHint");
 
-            Assert.Equal("***", lsm.MaskSecrets("BOOM1"));
+            Assert.Equal(OssSecretMasker.FailedMaskingRedaction, lsm.MaskSecrets("BOOM1"));
 
             Dictionary<string, string> eventData = null;
             lsm.PublishMaskingFailureTelemetry((_, data) => eventData = data);
@@ -235,7 +235,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
             lsm.EnableFailureDiagnostics();
 
             string input = "secret-ish BOOM1";
-            Assert.Equal("***", lsm.MaskSecrets(input));
+            Assert.Equal(OssSecretMasker.FailedMaskingRedaction, lsm.MaskSecrets(input));
 
             Dictionary<string, string> eventData = null;
             lsm.PublishMaskingFailureTelemetry((_, data) => eventData = data);
@@ -264,7 +264,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
         [InlineData(@"(ab)+c", "quantifiedgroup")]
         public void OssSecretMasker_DescribeRegexFeatures(string pattern, string expected)
         {
-            Assert.Equal(expected, OssSecretMasker.DescribeRegexFeatures(pattern));
+            Assert.Equal(expected, OssSecretMaskerFailureTelemetry.DescribeRegexFeatures(pattern));
         }
 
         [Fact]

@@ -77,14 +77,7 @@ namespace Agent.Sdk.SecretMasking
                 return;
             }
 
-            if (_secretMasker is OssSecretMasker ossSecretMasker)
-            {
-                ossSecretMasker.AddRegex(pattern, origin);
-            }
-            else
-            {
-                _secretMasker.AddRegex(pattern);
-            }
+            _secretMasker.AddRegex(pattern, origin);
         }
 
         // We don't allow to skip secrets longer than 5 characters.
