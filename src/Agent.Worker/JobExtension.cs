@@ -78,14 +78,14 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
                     context.Start();
                     context.Section(StringUtil.Loc("StepStarting", StringUtil.Loc("InitializeJob")));
 
-                    if (AgentKnobs.SendSecretMaskerTelemetry.GetValue(context).AsBoolean())
+                    bool detectionTelemetry = AgentKnobs.SendSecretMaskerTelemetry.GetValue(context).AsBoolean();
+                    bool failureDiagnostics = AgentKnobs.SendSecretMaskerFailureDiagnostics.GetValue(context).AsBoolean();
+                    if (detectionTelemetry || failureDiagnostics)
                     {
-                        jobContext.GetHostContext().SecretMasker.StartTelemetry(_maxSecretMaskerTelemetryUniqueCorrelationIds);
-                    }
-
-                    if (AgentKnobs.SendSecretMaskerFailureDiagnostics.GetValue(context).AsBoolean())
-                    {
-                        jobContext.GetHostContext().SecretMasker.EnableFailureDiagnostics();
+                        jobContext.GetHostContext().SecretMasker.StartTelemetry(
+                            _maxSecretMaskerTelemetryUniqueCorrelationIds,
+                            detectionTelemetry,
+                            failureDiagnostics);
                     }
 
                     PackageVersion agentVersion = new PackageVersion(BuildConstants.AgentPackage.Version);
@@ -879,14 +879,10 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
                     PublishTelemetry(jobContext, data, feature);
                 };
 
-                // Masking failures are always reported: they mean log output
-                // was fully redacted and the cause needs to be found.
-                masker.PublishMaskingFailureTelemetry(publish);
-
-                if (AgentKnobs.SendSecretMaskerTelemetry.GetValue(jobContext).AsBoolean())
-                {
-                    masker.StopAndPublishTelemetry(_maxCorrelatingIdsPerSecretMaskerTelemetryEvent, publish);
-                }
+                // Always called: it sends the 'SecretMaskerFailure' event if
+                // any line was fully redacted because masking threw, and the
+                // opt-in detection events only if StartTelemetry collected them.
+                masker.StopAndPublishTelemetry(_maxCorrelatingIdsPerSecretMaskerTelemetryEvent, publish);
             }
             catch (Exception ex)
             {

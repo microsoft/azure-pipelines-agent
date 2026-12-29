@@ -782,7 +782,7 @@ namespace Agent.Sdk.Knob
 
         public static readonly Knob SendSecretMaskerFailureDiagnostics = new Knob(
             nameof(SendSecretMaskerFailureDiagnostics),
-            "If true, secret masker failure telemetry includes extra non-sensitive details (stack frames, input lengths, failing regex shape).",
+            "If true, when the secret masker throws, the agent identifies the failing pattern(s) and adds them with stack frames, input lengths and failing regex shape to the SecretMaskerFailure telemetry event.",
             new PipelineFeatureSource("SendSecretMaskerFailureDiagnostics"),
             new RuntimeKnobSource("AZP_SEND_SECRET_MASKER_FAILURE_DIAGNOSTICS"),
             new EnvironmentKnobSource("AZP_SEND_SECRET_MASKER_FAILURE_DIAGNOSTICS"),

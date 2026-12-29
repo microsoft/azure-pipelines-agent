@@ -122,31 +122,20 @@ public sealed class OssSecretMasker : IRawSecretMasker
         }
     }
 
-    /// <summary>
-    /// Failure telemetry: publishes one 'SecretMaskerFailure' event if any
-    /// masking failures occurred since the last call. Independent of
-    /// <see cref="StartTelemetry"/>.
-    /// </summary>
-    public void PublishMaskingFailureTelemetry(PublishSecretMaskerTelemetryAction publishAction)
-    {
-        _failureTelemetry.Publish(publishAction);
-    }
-
-    /// <summary>
-    /// Failure telemetry (feature flag 'SendSecretMaskerFailureDiagnostics'):
-    /// include stack frames, input lengths and regex shape in the event.
-    /// </summary>
-    public void EnableFailureDiagnostics()
-    {
-        _failureTelemetry.EnableDiagnostics();
-    }
-
-    public void StartTelemetry(int maxUniqueCorrelatingIds)
+    public void StartTelemetry(int maxUniqueCorrelatingIds, bool detectionTelemetry = true, bool failureDiagnostics = false)
     {
         _secretMasker.SyncObject.EnterWriteLock();
         try
         {
-            _telemetry ??= new Telemetry(maxUniqueCorrelatingIds);
+            if (detectionTelemetry)
+            {
+                _telemetry ??= new Telemetry(maxUniqueCorrelatingIds);
+            }
+
+            // Failure telemetry ('SendSecretMaskerFailureDiagnostics'): when
+            // masking throws, identify the failing pattern(s) and collect
+            // extra details. Off by default.
+            _failureTelemetry.DiagnosticsEnabled = failureDiagnostics;
         }
         finally
         {
@@ -163,11 +152,16 @@ public sealed class OssSecretMasker : IRawSecretMasker
         {
             telemetry = _telemetry;
             _telemetry = null;
+            _failureTelemetry.DiagnosticsEnabled = false;
         }
         finally
         {
             _secretMasker.SyncObject.ExitWriteLock();
         }
+
+        // Failure telemetry: sent whenever masking failed, regardless of
+        // StartTelemetry, because those lines were fully redacted.
+        _failureTelemetry.Publish(publishAction);
 
         telemetry?.Publish(publishAction, _secretMasker.ElapsedMaskingTime, maxCorrelatingIdsPerEvent);
     }

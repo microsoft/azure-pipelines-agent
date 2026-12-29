@@ -142,24 +142,14 @@ namespace Agent.Sdk.SecretMasking
             GC.SuppressFinalize(this);
         }
 
-        public void StartTelemetry(int maxDetections)
+        public void StartTelemetry(int maxUniqueCorrelatingIds, bool detectionTelemetry = true, bool failureDiagnostics = false)
         {
-            (_secretMasker as OssSecretMasker)?.StartTelemetry(maxDetections);
+            (_secretMasker as OssSecretMasker)?.StartTelemetry(maxUniqueCorrelatingIds, detectionTelemetry, failureDiagnostics);
         }
 
         public void StopAndPublishTelemetry(int maxDetectionsPerEvent, PublishSecretMaskerTelemetryAction publishAction)
         {
             (_secretMasker as OssSecretMasker)?.StopAndPublishTelemetry(publishAction, maxDetectionsPerEvent);
-        }
-
-        public void PublishMaskingFailureTelemetry(PublishSecretMaskerTelemetryAction publishAction)
-        {
-            (_secretMasker as OssSecretMasker)?.PublishMaskingFailureTelemetry(publishAction);
-        }
-
-        public void EnableFailureDiagnostics()
-        {
-            (_secretMasker as OssSecretMasker)?.EnableFailureDiagnostics();
         }
 
         protected virtual void Dispose(bool disposing)

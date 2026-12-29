@@ -21,10 +21,12 @@ namespace Agent.Sdk.SecretMasking;
 /// 'SecretMaskerFailure' event per job.
 /// </summary>
 /// <remarks>
-/// The basic event (count, failing pattern labels, exception types) is always
-/// collected. Extra diagnostics (stack frames, input lengths, regex shape) are
-/// collected only after <see cref="EnableDiagnostics"/>, which the agent calls
-/// when the 'SendSecretMaskerFailureDiagnostics' feature flag is on.
+/// Always collected (cheap, no matching): failure count and exception types.
+///
+/// Collected only when <see cref="DiagnosticsEnabled"/> is set, which the agent
+/// does when the 'SendSecretMaskerFailureDiagnostics' feature flag is on:
+/// re-running each pattern to identify the failing one(s), stack frames,
+/// input lengths and regex shape.
 ///
 /// Nothing collected here may contain input text, regex text, or exception
 /// messages: input may contain secrets, mask-hint regexes may embed escaped
@@ -89,9 +91,14 @@ internal sealed class OssSecretMaskerFailureTelemetry
         }
     }
 
-    public void EnableDiagnostics()
+    /// <summary>
+    /// Feature flag 'SendSecretMaskerFailureDiagnostics': identify failing
+    /// patterns and collect extra details when masking throws.
+    /// </summary>
+    public bool DiagnosticsEnabled
     {
-        _diagnosticsEnabled = true;
+        get => _diagnosticsEnabled;
+        set => _diagnosticsEnabled = value;
     }
 
     /// <summary>
@@ -106,19 +113,16 @@ internal sealed class OssSecretMaskerFailureTelemetry
             Interlocked.Increment(ref _failures);
             TryAddCapped(_exceptionTypes, ex.GetType().FullName);
 
-            if (Interlocked.Increment(ref _probes) > MaxFailureProbes)
+            // Everything below re-runs patterns or inspects the exception, so
+            // it is behind the feature flag and limited to the first few failures.
+            if (!_diagnosticsEnabled || Interlocked.Increment(ref _probes) > MaxFailureProbes)
             {
                 return;
             }
 
-            bool diagnostics = _diagnosticsEnabled;
-            if (diagnostics)
-            {
-                TryAddCapped(_stackFrames, DescribeStackFrames(ex));
-                TryAddCapped(_inputLengths, (input?.Length ?? 0).ToString(CultureInfo.InvariantCulture));
-            }
-
-            ProbePatterns(input, diagnostics);
+            TryAddCapped(_stackFrames, DescribeStackFrames(ex));
+            TryAddCapped(_inputLengths, (input?.Length ?? 0).ToString(CultureInfo.InvariantCulture));
+            ProbePatterns(input);
         }
         catch (Exception telemetryEx) when (telemetryEx is not OutOfMemoryException)
         {
@@ -127,7 +131,9 @@ internal sealed class OssSecretMaskerFailureTelemetry
     }
 
     // Runs each pattern alone in a throwaway masker to see which one throws.
-    private void ProbePatterns(string input, bool diagnostics)
+    // Uses the same settings as OssSecretMasker's real masker so code paths
+    // such as correlating-ID generation for high-confidence matches also run.
+    private void ProbePatterns(string input)
     {
         (RegexPattern Pattern, string Label, bool IsRuntime)[] patterns;
         lock (_patternsLock)
@@ -139,13 +145,15 @@ internal sealed class OssSecretMaskerFailureTelemetry
         {
             try
             {
-                using var probe = new SecretMasker(new[] { pattern }, generateCorrelatingIds: false);
+                using var probe = new SecretMasker(new[] { pattern },
+                                                   generateCorrelatingIds: true,
+                                                   defaultRegexRedactionToken: "***");
                 probe.MaskSecrets(input);
             }
             catch (Exception probeEx) when (probeEx is not OutOfMemoryException)
             {
                 TryAddCapped(_failingPatterns, label);
-                if (diagnostics && isRuntime)
+                if (isRuntime)
                 {
                     TryAddCapped(_patternShapes, DescribePatternShape(pattern, label));
                 }
@@ -165,19 +173,23 @@ internal sealed class OssSecretMaskerFailureTelemetry
             return;
         }
 
-        Interlocked.Exchange(ref _probes, 0);
+        int probes = Interlocked.Exchange(ref _probes, 0);
         var data = new Dictionary<string, string>
         {
             { "Version", SecretMasker.Version.ToString() },
             { "MaskingFailures", failures.ToString(CultureInfo.InvariantCulture) },
-
-            // Labels of patterns that threw when run alone: built-in rules as
-            // 'Id.Name', runtime regexes as '<origin>#<N>'.
-            { "FailingPatterns", DrainSorted(_failingPatterns) },
             { "ExceptionTypes", DrainSorted(_exceptionTypes) },
         };
 
-        // Present only when diagnostics are enabled.
+        // Feature-flagged diagnostics: present only if failures were probed.
+        if (probes > 0)
+        {
+            // Labels of patterns that threw when run alone: built-in rules as
+            // 'Id.Name', runtime regexes as '<origin>#<N>'. Empty means no
+            // single pattern reproduced the failure.
+            data["FailingPatterns"] = DrainSorted(_failingPatterns);
+        }
+
         AddIfAny(data, "StackFrames", _stackFrames);
         AddIfAny(data, "FailingInputLengths", _inputLengths);
         AddIfAny(data, "FailingPatternShapes", _patternShapes);
