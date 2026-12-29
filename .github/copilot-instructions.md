@@ -148,7 +148,7 @@ Follow the [.NET Foundation coding guidelines](https://github.com/dotnet/corefx/
 4. Update documentation if needed
 
 ### Troubleshooting Build Issues
-- **"unzip not found"**: Install unzip (`sudo apt install unzip` on WSL)
+- **ZIP extraction**: Git Bash on Windows falls back to the Windows system `tar.exe` when `unzip` is missing. On WSL, install `unzip` if needed (`sudo apt install unzip`).
 - **Missing dependencies**: Run `./dev.sh layout` to restore
 - **Test failures**: Check platform-specific test filters
 
