@@ -217,6 +217,88 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.TestResults
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "PublishTestResults")]
+        public void AttachmentsOutsideContainmentBoundaryAreNotUploaded()
+        {
+            File.WriteAllText("blocked.txt", "secret");
+            try
+            {
+                SetupMocks(path => Path.GetFileName(path) == "blocked.txt" ? throw new InvalidOperationException("outside work directory") : path);
+
+                _testRunData = _publisher.ReadResultsFromFile(_testRunContext, "filepath");
+                _publisher.StartTestRunAsync(_testRunData).Wait();
+                var result = new TestCaseResultData();
+                var testRun = new TestRun { Id = 1 };
+                result.AttachmentData = new AttachmentData();
+                result.AttachmentData.AttachmentsFilePathList = new string[] { "attachment.txt", "blocked.txt" };
+                result.TestCaseSubResultData = new List<TestCaseSubResultData>
+                {
+                    new TestCaseSubResultData { AttachmentData = new AttachmentData { AttachmentsFilePathList = new string[] { "blocked.txt" } } }
+                };
+                _publisher.AddResultsAsync(testRun, new TestCaseResultData[] { result }).Wait();
+
+                Assert.Single(_resultsLevelAttachments[1]);
+                Assert.Equal("attachment.txt", _resultsLevelAttachments[1][0].FileName);
+                Assert.Empty(_subResultsLevelAttachments);
+            }
+            finally
+            {
+                File.Delete("blocked.txt");
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "PublishTestResults")]
+        public void RunAttachmentsOutsideContainmentBoundaryAreNotUploaded()
+        {
+            File.WriteAllText("blocked.txt", "secret");
+            try
+            {
+                SetupMocks(path => Path.GetFileName(path) == "blocked.txt" ? throw new InvalidOperationException("outside work directory") : path);
+                ResetValues();
+
+                _testRunData = _publisher.ReadResultsFromFile(_testRunContext, "filepath");
+                _testRunData.Attachments = new string[] { "attachment.txt", "blocked.txt" };
+                _publisher.EndTestRunAsync(_testRunData, 1).Wait();
+
+                Assert.Equal("attachment.txt", _attachmentRequestModel.FileName);
+                _testResultServer.Verify(x => x.CreateTestRunAttachmentAsync(It.IsAny<TestAttachmentRequestModel>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
+            }
+            finally
+            {
+                File.Delete("blocked.txt");
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "PublishTestResults")]
+        public void AllowedAttachmentIsReadAndNamedFromDeclaredPath()
+        {
+            File.WriteAllText("link.coverage", "declared-content");
+            try
+            {
+                // The validator result is only an allow/deny gate; the resolved path is not used for the upload.
+                SetupMocks(path => Path.GetFileName(path) == "link.coverage" ? "somewhere-else.dat" : path);
+                ResetValues();
+
+                _testRunData = _publisher.ReadResultsFromFile(_testRunContext, "filepath");
+                _testRunData.Attachments = new string[] { "link.coverage" };
+                _publisher.EndTestRunAsync(_testRunData, 1).Wait();
+
+                Assert.Equal("link.coverage", _attachmentRequestModel.FileName);
+                Assert.Equal(AttachmentType.CodeCoverage.ToString(), _attachmentRequestModel.AttachmentType);
+                Assert.Equal("declared-content", System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(_attachmentRequestModel.Stream)));
+            }
+            finally
+            {
+                File.Delete("link.coverage");
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "PublishTestResults")]
         public void AddResultsWithAttachmentsCallsRightApi()
         {
             SetupMocks();
@@ -627,13 +709,14 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.TestResults
         }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Maintainability", "CA2000:Dispose objects before losing scope", MessageId = "VssConnection+TestHostContext")]
-        private void SetupMocks([CallerMemberName] string name = "")
+        private void SetupMocks(Func<string, string> containmentValidator = null, [CallerMemberName] string name = "")
         {
             TestHostContext hc = new TestHostContext(this, name);
             _ec = new Mock<IExecutionContext>();
             List<string> warnings;
             var variables = new Variables(hc, new Dictionary<string, VariableValue>(), out warnings);
             _ec.Setup(x => x.Variables).Returns(variables);
+            _ec.Setup(x => x.CreateResultAttachmentValidator()).Returns(containmentValidator);
 
             hc.SetSingleton<ITestResultsServer>(_testResultServer.Object);
 

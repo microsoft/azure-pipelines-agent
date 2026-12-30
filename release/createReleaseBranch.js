@@ -19,7 +19,7 @@ const graphqlWithFetch = graphql.defaults({ // Create a reusable GraphQL instanc
         fetch,
     },
     headers: {
-        authorization: process.env.PAT ? `token ${process.env.PAT}` : undefined,
+        authorization: process.env.GITHUB_TOKEN ? `bearer ${process.env.GITHUB_TOKEN}` : undefined,
     }
 });
 
@@ -72,6 +72,11 @@ function writeAgentVersionFile(newRelease) {
 
 async function fetchPRsForSHAsGraphQL(commitSHAs) {
     if (commitSHAs.length === 0) {
+        return [];
+    }
+    if (!process.env.GITHUB_TOKEN) {
+        // GitHub's GraphQL API always requires authentication; only dry runs reach here without a token.
+        console.log('No GitHub token in this dry run; skipping the merged PR lookup.');
         return [];
     }
 
@@ -318,7 +323,7 @@ function editReleaseNotesFile(body) {
 function commitAndPush(directory, release, branch) {
     util.execInForeground(GIT + " checkout -b " + branch, directory, opt.options.dryrun);
     util.execInForeground(`${GIT} commit -m "Agent Release ${release}" `, directory, opt.options.dryrun);
-    util.execInForeground(`${GIT} -c credential.helper='!f() { echo "username=pat"; echo "password=$PAT"; };f' push --set-upstream origin ${branch}`, directory, opt.options.dryrun);
+    util.execInForeground(`${GIT} -c credential.helper='!f() { echo "username=x-access-token"; echo "password=$GITHUB_TOKEN"; };f' push --set-upstream origin ${branch}`, directory, opt.options.dryrun);
 }
 
 function commitAgentChanges(directory, release) {
@@ -358,6 +363,9 @@ async function main() {
         }
         if (sourceBranch === `releases/${newRelease}`) {
             throw new Error('The requested version must differ from the source release branch version.');
+        }
+        if (!opt.options.dryrun && !process.env.GITHUB_TOKEN) {
+            throw new Error('GITHUB_TOKEN is required to look up merged PRs and push the release branch.');
         }
         util.verifyMinimumNodeVersion();
         util.verifyMinimumGitVersion();

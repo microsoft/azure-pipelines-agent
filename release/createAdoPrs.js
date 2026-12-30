@@ -22,7 +22,7 @@ const opt = require('node-getopt').create([
 
 const orgUrl = 'dev.azure.com/mseng';
 const httpsOrgUrl = `https://${orgUrl}`;
-const authHandler = azdev.getPersonalAccessTokenHandler(process.env.PAT);
+const accessToken = process.env.AZURE_DEVOPS_ACCESS_TOKEN;
 
 /**
  * Fills InstallAgentPackage.xml and Publish.ps1 templates.
@@ -72,12 +72,10 @@ function clearEmptyHashValueLine(filePath) {
  * environment variables (git 2.31+) so the token never appears in command lines or logs.
  */
 function configureGitAuth() {
-    if (!process.env.PAT || process.env.GIT_CONFIG_KEY_0 === 'http.extraheader') {
-        return;
-    }
-    process.env.GIT_CONFIG_COUNT = '1';
-    process.env.GIT_CONFIG_KEY_0 = 'http.extraheader';
-    process.env.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: bearer ${process.env.PAT}`;
+    const index = Number(process.env.GIT_CONFIG_COUNT || '0');
+    process.env[`GIT_CONFIG_KEY_${index}`] = `http.${httpsOrgUrl}/.extraheader`;
+    process.env[`GIT_CONFIG_VALUE_${index}`] = `Authorization: Bearer ${accessToken}`;
+    process.env.GIT_CONFIG_COUNT = String(index + 1);
 }
 
 /**
@@ -95,8 +93,6 @@ async function openPR(repo, project, sourceBranch, targetBranch, commitMessage, 
     console.log(`Creating PR from "${sourceBranch}" into "${targetBranch}" in the "${project}/${repo}" repo`);
 
     const repoPath = path.join(INTEGRATION_DIR, repo);
-
-    configureGitAuth();
 
     if (!fs.existsSync(repoPath)) {
         const gitUrl = `${httpsOrgUrl}/${project}/_git/${repo}`;
@@ -137,7 +133,7 @@ async function openPR(repo, project, sourceBranch, targetBranch, commitMessage, 
     const pullRequest = { ...refs, title, description };
 
     console.log('Getting Git API');
-    const connection = new azdev.WebApi(httpsOrgUrl, authHandler, { keepAlive: true });
+    const connection = new azdev.WebApi(httpsOrgUrl, azdev.getBearerHandler(accessToken), { keepAlive: true });
     const gitApi = await connection.getGitApi();
 
     console.log('Checking if an active pull request for the source and target branch already exists');
@@ -182,8 +178,12 @@ async function main() {
         } else if (!agentVersion.match(/^\d\.\d\d\d.\d+$/)) {
             throw new Error(`Agent version should fit the pattern: "x.xxx.xxx"; received: "${agentVersion}"`);
         }
+        if (!accessToken) {
+            throw new Error('AZURE_DEVOPS_ACCESS_TOKEN must be supplied by the release pipeline service connection.');
+        }
         util.verifyMinimumNodeVersion();
         util.verifyMinimumGitVersion();
+        configureGitAuth();
         createIntegrationFiles(agentVersion);
 
         let dryrun = false;
@@ -244,4 +244,8 @@ async function main() {
     }
 }
 
-main();
+if (require.main === module) {
+    main();
+}
+
+module.exports = { main };

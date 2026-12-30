@@ -26,7 +26,7 @@ NODE20_VERSION="20.20.2"
 NODE24_VERSION="24.24.0"
 MINGIT_VERSION="2.56.1.2"
 
-LFS_VERSION="3.7.1"
+LFS_VERSION="3.8.1"
 
 get_abs_path() {
   # exploits the fact that pwd will print abs path when no args
@@ -56,6 +56,39 @@ function checkRC() {
     if [ $rc -ne 0 ]; then
         failed "${1} failed with return code $rc" $command_identifier
     fi
+}
+
+function extractZip() {
+    local archive=$1
+    local destination=$2
+
+    if command -v unzip >/dev/null; then
+        local rc=0
+        unzip "$archive" -d "$destination" > /dev/null || rc=$?
+        if [[ $rc -ne 0 && $rc -ne 1 ]]; then
+            failed "unzip failed with return code $rc"
+        fi
+        return
+    fi
+
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            local system_dir
+            system_dir="$(cygpath -S)" || checkRC 'cygpath'
+            # Git Bash's tar may be GNU tar, which cannot extract ZIP files.
+            local system_tar="$system_dir/tar.exe"
+            if [[ ! -x "$system_tar" ]]; then
+                failed "ZIP extraction requires unzip or Windows system tar.exe ($system_tar)."
+            fi
+            local windows_archive windows_destination
+            windows_archive="$(cygpath -am "$archive")" || checkRC 'cygpath'
+            windows_destination="$(cygpath -am "$destination")" || checkRC 'cygpath'
+            "$system_tar" -xf "$windows_archive" -C "$windows_destination" > /dev/null || checkRC 'tar.exe'
+            ;;
+        *)
+            failed "ZIP extraction requires unzip. Install unzip and retry."
+            ;;
+    esac
 }
 
 function acquireExternalTool() {
@@ -108,11 +141,7 @@ function acquireExternalTool() {
             if [[ "$download_basename" == *.zip ]]; then
                 # Extract the zip.
                 echo "Testing zip"
-                unzip "$download_target" -d "$extract_dir" > /dev/null
-                local rc=$?
-                if [[ $rc -ne 0 && $rc -ne 1 ]]; then
-                    failed "unzip failed with return code $rc"
-                fi
+                extractZip "$download_target" "$extract_dir"
             elif [[ "$download_basename" == *.tar.gz ]]; then
                 # Extract the tar gz.
                 echo "Testing tar gz"
@@ -135,11 +164,7 @@ function acquireExternalTool() {
         if [[ "$download_basename" == *.zip && "$dont_uncompress" != "dont_uncompress" ]]; then
             # Extract the zip.
             echo "Extracting zip from $download_target to $target_dir"
-            unzip "$download_target" -d "$target_dir" > /dev/null
-            local rc=$?
-            if [[ $rc -ne 0 && $rc -ne 1 ]]; then
-                failed "unzip failed with return code $rc"
-            fi
+            extractZip "$download_target" "$target_dir"
 
             # Capture the nested directory path if the fix_nested_dir flag is set.
             if [[ "$fix_nested_dir" == "fix_nested_dir" ]]; then

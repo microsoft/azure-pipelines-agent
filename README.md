@@ -1,10 +1,12 @@
 # Announcement - Node.js task runner removals
 
-Upcoming agent releases change the bundled Node.js task runners:
+Starting with agent version 5.283.0, the bundled Node.js task runners change:
 
-- Node.js 6, 10, and 16 are being removed from `vsts-agent`, with removal scheduled for November 24, 2026. Missing legacy runners are no longer downloaded automatically.
-- Node.js 20 is being removed from `pipelines-agent`, which will bundle only Node.js 24. Node.js 20 remains in `vsts-agent` for backward compatibility.
-- `pipelines-agent` packages for Windows x86 and Linux ARM32 are being removed because Node.js 24 has no official builds for these platforms. `vsts-agent` remains available.
+- Node.js 6, 10, and 16 are removed from `vsts-agent`. Missing legacy runners are no longer downloaded automatically.
+- Node.js 20 is removed from `pipelines-agent`, which bundles only Node.js 24.
+- `pipelines-agent` packages for Windows x86 and Linux ARM32 are no longer published because Node.js 24 has no official builds for these platforms. `vsts-agent` remains available.
+
+These changes apply across Azure DevOps Services when a release containing them is marked **Latest** on the [releases page](https://github.com/microsoft/azure-pipelines-agent/releases). The rollout target for agents 5.283.1 and 5.284.0 is **January 20, 2027** (tentative). See [Latest and Pre-release labels for releases](#latest-and-pre-release-labels-for-releases).
 
 Tasks that require a removed runner may fail. Update built-in and Marketplace tasks to versions that support Node.js 24, and migrate and test custom tasks with the Node.js 24 handler.
 
@@ -47,16 +49,15 @@ Written for .NET Core in C#.
 
 ## Supported Usage
 
-This agent can be used for both Azure Pipelines and Azure DevOps Server (Team Foundation Server).
-Support is extended to all on-premise solutions [based on their lifecycle (including extended support)](https://learn.microsoft.com/lifecycle/products/).
-
-The only exception is the Windows version of the agent for TFS 2015 since it is distributed along with a separate Node-based agent.
+This agent can be used with both Azure DevOps Services and Azure DevOps Server.
 
 ## Latest and Pre-release labels for releases
 
 Releases have labels **Latest** and **Pre-release**. Please make a note that the labels mean:
-- **Latest** - this is the current release of the agent, available to all clients or partially available (in case it is an active release that is currently under deployment).
+- **Latest** - this is the agent version that is deployed and released for Azure DevOps Services (Azure Pipelines). Changes described in a release's notes apply to Azure DevOps Services only once that release, or a later one, is marked **Latest**.
 - **Pre-release** - Next version, release process of the agent version was started and it's already available for some of the users. And will be available soon for the rest.
+
+Until a release is marked **Latest**, it is not the version deployed for all of Azure DevOps Services, even if it has a higher version number. A **Pre-release** might already be rolling out to some organizations.
 
 Each new version of agent is released for users by groups during several days. And usually it becomes available for all users within 6-8 days after start of release. The release has label "Pre-release" during all these days. So it's expected behavior if specific release is used by builds in pipelines but it's marked as "Pre-release".
 
