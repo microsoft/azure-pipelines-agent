@@ -63,8 +63,8 @@ https://github.com/dotnet/corefx/blob/master/Documentation/coding-guidelines/cod
 
 ## Troubleshooting build or test problems
 
-'unzip' not found
-- if you see this while building or testing on Windows, you need to install unzip for the Windows bash shell
-- open a command window, run bash, and run `sudo apt install unzip` to get that tool installed
+ZIP extraction during the build
+- With Git Bash on Windows, the build uses `unzip` when available and falls back to Windows' built-in `tar.exe` when it is missing.
+- On Linux (including WSL) and macOS, install `unzip` if the build reports that it is missing.
 
 
