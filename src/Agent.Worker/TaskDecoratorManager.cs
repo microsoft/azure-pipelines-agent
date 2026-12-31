@@ -4,6 +4,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Agent.Sdk.SecretMasking;
+using Microsoft.VisualStudio.Services.Agent.Util;
 
 
 namespace Microsoft.VisualStudio.Services.Agent.Worker
@@ -65,11 +67,22 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
         /// <summary>
         /// Used to check if provided input value contain any secret
         /// </summary>
+        /// <param name="inputName">Name of the input, used only in the error message</param>
         /// <param name="inputValue">Value of input to check</param>
         /// <returns>Returns `true` if provided string contain secret, otherwise `false`</returns>
-        private bool ContainsSecret(string inputValue)
+        private bool ContainsSecret(string inputName, string inputValue)
         {
             string maskedString = HostContext.SecretMasker.MaskSecrets(inputValue);
+
+            // The masker returns this token in place of the whole input when it
+            // fails. That says nothing about whether the input has a secret, so
+            // fail the step instead of skipping the task as if one was found.
+            // The injected task does not run either way.
+            if (maskedString == OssSecretMasker.FailedMaskingRedaction && maskedString != inputValue)
+            {
+                throw new InvalidOperationException(StringUtil.Loc("SecretMaskingFailedForInjectedTaskInput", inputName));
+            }
+
             return maskedString != inputValue;
         }
 
@@ -84,7 +97,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
             var inputsWithSecrets = new List<string>();
             foreach (var input in inputs)
             {
-                if (input.Key.StartsWith("target_") && this.ContainsSecret(input.Value))
+                if (input.Key.StartsWith("target_") && this.ContainsSecret(input.Key, input.Value))
                 {
                     inputsWithSecrets.Add(input.Key);
                 }

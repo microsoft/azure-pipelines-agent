@@ -19,7 +19,7 @@ public sealed class OssSecretMasker : IRawSecretMasker
     /// be told apart from a masked secret. Must not start with '##' so it is
     /// never mistaken for a logging command or log formatting prefix.
     /// </summary>
-    internal const string FailedMaskingRedaction = "**#**";
+    public const string FailedMaskingRedaction = "**#**";
 
     private SecretMasker _secretMasker;
     private Telemetry _telemetry;
