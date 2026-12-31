@@ -303,11 +303,42 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
             }
         }
 
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        [Trait("SkipOn", "windows")]
+        public void ExtractTarsIfPresent_ValidationOffDoesNotRejectOrCleanUp()
+        {
+            if (PlatformUtil.RunningOnWindows)
+            {
+                return;
+            }
+
+            using (TestHostContext hostContext = new TestHostContext(this))
+            using (var fixture = new ExtractTarsFixture())
+            {
+                AgentTaskPluginExecutionContext context = new AgentTaskPluginExecutionContext(hostContext.GetTrace());
+
+                string tarArtifactPath = fixture.CreateTarWithOutsideSymlink();
+                var provider = new FileContainerProvider(null, context.CreateArtifactsTracer());
+
+                provider.ExtractTarsIfPresent(
+                    context,
+                    new[] { tarArtifactPath },
+                    fixture.RootPath,
+                    fixture.ExtractedTarsTempPath,
+                    CancellationToken.None);
+
+                Assert.True(Directory.Exists(fixture.ExpectedFinalExtractedDir));
+            }
+        }
+
         private sealed class ExtractTarsFixture : IDisposable
         {
             public string RootPath { get; }
             public string ExtractedTarsTempPath { get; }
             public string ExpectedExtractedFilesDir => $"{ExtractedTarsTempPath}/ArtifactForTest";
+            public string ExpectedFinalExtractedDir => $"{RootPath}/extracted_tars/ArtifactForTest";
 
             private readonly string _outsideRoot;
 
