@@ -103,7 +103,11 @@ extends:
             $isBuildStageOnly = [System.Convert]::ToBoolean('${{ parameters.buildStageOnly }}')
             $buildReason = '$(Build.Reason)'
 
-            $currentSprint = (Invoke-WebRequest https://whatsprintis.it -Headers @{"Accept" = "application/json" } | ConvertFrom-Json)
+            $elapsedDays = [math]::Floor(([DateTime]::UtcNow - [DateTime]::new(2010, 8, 14, 0, 0, 0, [DateTimeKind]::Utc)).TotalDays)
+            $currentSprint = [pscustomobject]@{
+                sprint = [math]::Floor($elapsedDays / 21) + 1
+                week   = [math]::Floor(($elapsedDays % 21) / 7) + 1
+            }
 
             $isReleaseWeek = $currentSprint.week -eq 3
             Write-Host "isReleaseWeek = $isReleaseWeek"
