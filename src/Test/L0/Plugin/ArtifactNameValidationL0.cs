@@ -26,6 +26,7 @@ using Microsoft.VisualStudio.Services.FileContainer;
 using Microsoft.VisualStudio.Services.WebApi;
 using Moq;
 using Moq.Protected;
+using Newtonsoft.Json.Linq;
 using Xunit;
 
 namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
@@ -33,7 +34,10 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
     public sealed class ArtifactNameValidationL0 : IDisposable
     {
         private const string KnobVariable = "DistributedTask.Agent.EnableArtifactNameValidation";
+        private const string TelemetryCommand = "##vso[telemetry.publish area=AzurePipelinesAgent;feature=ArtifactNameValidation]";
         private const string StrictError = "ArtifactNameIsNotValidWithStrictValidation";
+        private const string TestJobId = "11111111-2222-3333-4444-555555555555";
+        private const string TestPlanId = "66666666-7777-8888-9999-000000000000";
         private readonly string target = Path.Combine(TestUtil.GetSrcPath(), "Test", "TestResults", Guid.NewGuid().ToString("N"));
         private readonly ConcurrentQueue<string> output = new ConcurrentQueue<string>();
         private readonly Mock<BuildHttpClient> client;
@@ -94,7 +98,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
                 artifacts = new List<BuildArtifact>
                 {
                     Artifact("../outside", "Container"), Artifact("..", "PipelineArtifact"),
-                    Artifact("", "FilePath"), new BuildArtifact { Name = null }
+                    Artifact("", "FilePath"), Artifact(null, "container"), Artifact("bad/symbol", "SymbolRequest")
                 };
             }
 
@@ -166,6 +170,9 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
             var error = await Assert.ThrowsAsync<ArgumentException>(() =>
                 task.RunAsync(context, CancellationToken.None));
             Assert.Equal(StringUtil.Loc(flag == "true" ? StrictError : "ArtifactNameIsNotValid", name), error.Message);
+            AssertValidationEvent(Assert.Single(ValidationTelemetry()),
+                publish ? "PublishPipelineArtifact@1" : "DownloadPipelineArtifact@2",
+                name == "../outside" ? "/" : new string(name.Distinct().ToArray()));
             Assert.Empty(Warnings());
             Assert.False(Directory.Exists(target));
             client.VerifyNoOtherCalls();
@@ -203,6 +210,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
         [Trait("Category", "Plugin")]
         public async Task MissingSelectorStillDownloadsAllWithStrictValidation()
         {
+            artifacts = new List<BuildArtifact> { Artifact("invalid/name", "Container") };
             var context = Context("true");
             context.Inputs.Remove("artifact");
             await new DownloadPipelineArtifactTaskV2_0_0().RunAsync(context, CancellationToken.None);
@@ -268,18 +276,181 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
         }
 
         [Theory]
-        [InlineData("false", 0)]
-        [InlineData("true", 1)]
+        [InlineData(false)]
+        [InlineData(true)]
         [Trait("Level", "L0")]
         [Trait("Category", "Plugin")]
-        public async Task ArtifactNameFilteringFollowsFlagForOtherCallers(string flag, int errors)
+        public async Task DownloadAllReportsAndEnforcesOnlySupportedTypes(bool enforce)
         {
-            var context = Context(flag);
-            var parameters = new ArtifactDownloadParameters { ProjectId = Guid.NewGuid(), PipelineId = 1 };
-            await new PipelineArtifactServer(null).DownloadAsyncV2(context, parameters, DownloadOptions.MultiDownload, CancellationToken.None);
-            Assert.Empty(Warnings());
-            Assert.Equal(errors, Errors().Count);
-            Assert.Equal("", context.Variables["DownloadPipelineArtifactResourceTypes"].Value);
+            await using var server = new ContainerServer();
+            using var fixture = new ArtifactNameValidationL0(server.Address);
+            var context = fixture.Context(enforce.ToString());
+            context.Variables["DISABLE_BUILD_ARTIFACTS_TO_BLOB"] = "true";
+            fixture.artifacts = new List<BuildArtifact>
+            {
+                Artifact("nested/drop", "cOnTaInEr"),
+                Artifact("invalid<symbol", "SymbolRequest"),
+                Artifact("other/drop", "Container"),
+                Artifact("valid", "Container")
+            };
+            server.BeforeDownload = () => Assert.Equal(enforce ? 2 : 0, fixture.Errors().Count);
+
+            await new DownloadPipelineArtifactTaskV2_0_0().RunAsync(context, CancellationToken.None);
+
+            Assert.Equal(enforce ? 2 : 0, fixture.Errors().Count);
+            Assert.Equal(enforce ? 2 : 0, fixture.FailureCommands());
+            Assert.Equal(enforce ? 1 : 3, server.Downloads);
+            Assert.True(File.Exists(Path.Combine(fixture.target, "valid", "marker.txt")));
+            // Two supported artifacts have invalid names, but only the first is reported.
+            AssertValidationEvent(Assert.Single(fixture.ValidationTelemetry()), "DownloadPipelineArtifact@2", "/");
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public async Task NamedDownloadReportsAlwaysAndFailsOnlyWhenEnforced(bool enforce)
+        {
+            const string name = "bad//path\0";
+            var context = DownloadBuildContext("single", enforce.ToString(), name);
+            var unrelatedFailure = new IOException("Artifact retrieval failed");
+            client.Setup(x => x.GetArtifactAsync(It.IsAny<Guid>(), 1, name, null, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(unrelatedFailure);
+
+            var error = await Record.ExceptionAsync(() =>
+                new DownloadBuildArtifactTaskV1_0_0().RunAsync(context, CancellationToken.None));
+
+            if (enforce)
+            {
+                Assert.Equal(StringUtil.Loc(StrictError, name), Assert.IsType<ArgumentException>(error).Message);
+            }
+            else
+            {
+                Assert.Same(unrelatedFailure, error);
+            }
+
+            AssertValidationEvent(Assert.Single(ValidationTelemetry()), "DownloadBuildArtifacts@1", "/\0");
+        }
+
+        [Theory]
+        [InlineData(false, false, "bad/name", true)]
+        [InlineData(true, false, "bad/name", true)]
+        [InlineData(false, true, "bad/name", false)]
+        [InlineData(true, true, "bad/name", false)]
+        [InlineData(true, true, "..", true)]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public void StrictCheckFailureFallsBackToLegacyValidation(bool enforce, bool hasLegacyValidation, string name, bool expected)
+        {
+            var context = Context(enforce.ToString());
+            var validator = new ArtifactNameValidator(context, "PublishPipelineArtifact@1")
+            {
+                StrictCheck = _ => throw new InvalidOperationException("Strict check failed")
+            };
+
+            Assert.Equal(expected, validator.IsValid(name, hasLegacyValidation));
+            Assert.Empty(ValidationTelemetry());
+            Assert.Empty(Errors());
+        }
+
+        [Theory]
+        [InlineData(false, false, true)]
+        [InlineData(true, false, false)]
+        [InlineData(false, true, false)]
+        [InlineData(true, true, false)]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public void TelemetryFailureDoesNotChangeValidationResult(bool enforce, bool hasLegacyValidation, bool expected)
+        {
+            var context = Context(enforce.ToString(), processOutput: line =>
+            {
+                if (line.StartsWith(TelemetryCommand, StringComparison.Ordinal))
+                {
+                    throw new IOException("Telemetry output failed");
+                }
+            });
+
+            var validator = new ArtifactNameValidator(context, "DownloadBuildArtifacts@1");
+            Assert.Equal(expected, validator.IsValid("bad/name", hasLegacyValidation));
+            // A failed send is not retried for later names, and enforcement still applies to them.
+            Assert.Equal(expected, validator.IsValid("other/name", hasLegacyValidation));
+            Assert.Single(ValidationTelemetry());
+            Assert.Empty(Errors());
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public void MissingJobAndPlanIdsAreReportedAsEmpty(bool enforce)
+        {
+            var context = Context(enforce.ToString());
+            context.Variables.Remove("system.jobId");
+            context.Variables.Remove("system.planId");
+
+            Assert.Equal(!enforce, new ArtifactNameValidator(context, "DownloadBuildArtifacts@1").IsValid("bad/name"));
+            AssertValidationEvent(Assert.Single(ValidationTelemetry()), "DownloadBuildArtifacts@1", "/", string.Empty, string.Empty);
+            Assert.Empty(Errors());
+        }
+
+        [Theory]
+        [InlineData("..")]
+        [InlineData(" . . ")]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public async Task FlagOffReportsButAcceptsStrictOnlyNameForExplicitDownloadV2(string name)
+        {
+            var context = Context("false");
+            context.Inputs["artifact"] = name;
+            client.Setup(x => x.GetArtifactAsync(It.IsAny<Guid>(), 1, name, null, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Artifact(name, "Unsupported"));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                new DownloadPipelineArtifactTaskV2_0_0().RunAsync(context, CancellationToken.None));
+
+            client.Verify(x => x.GetArtifactAsync(It.IsAny<Guid>(), 1, name, null, It.IsAny<CancellationToken>()), Times.Once());
+            AssertValidationEvent(Assert.Single(ValidationTelemetry()), "DownloadPipelineArtifact@2",
+                new string(name.Distinct().ToArray()));
+            Assert.Empty(Errors());
+        }
+
+        [Theory]
+        [InlineData("..")]
+        [InlineData(" . . ")]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public async Task FlagOffReportsButAcceptsStrictOnlyNameForPublishV1(string name)
+        {
+            var context = PublishContext(name, "false");
+
+            // Validation passes, so the task proceeds to the (missing) publish path.
+            await Assert.ThrowsAsync<FileNotFoundException>(() =>
+                new PublishPipelineArtifactTaskV1().RunAsync(context, CancellationToken.None));
+
+            AssertValidationEvent(Assert.Single(ValidationTelemetry()), "PublishPipelineArtifact@1",
+                new string(name.Distinct().ToArray()));
+            Assert.Empty(Errors());
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Plugin")]
+        public async Task DownloadAllValidatesInServiceOrderAndReportsOneEventPerTask()
+        {
+            var context = Context("true");
+            artifacts = new List<BuildArtifact>
+            {
+                Artifact("p<1", "PipelineArtifact"), Artifact("c|1", "Container"), Artifact("sym/x", "SymbolRequest"),
+                Artifact("f:1", "FilePath"), Artifact("c*2", "container")
+            };
+
+            await new DownloadPipelineArtifactTaskV2_0_0().RunAsync(context, CancellationToken.None);
+
+            // Enforcement applies to every invalid name, but only the first one in service order is reported.
+            Assert.Equal(4, Errors().Count);
+            AssertValidationEvent(Assert.Single(ValidationTelemetry()), "DownloadPipelineArtifact@2", "<");
         }
 
         [Fact]
@@ -333,7 +504,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
                 artifacts = new List<BuildArtifact>
                 {
                     Artifact("../outside", "Container"), Artifact("..", "PipelineArtifact"),
-                    Artifact("", "FilePath"), new BuildArtifact { Name = null }
+                    Artifact("", "FilePath"), Artifact(null, "Container"), Artifact("bad/symbol", "SymbolRequest")
                 };
             }
 
@@ -363,7 +534,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
             fixture.artifacts = new List<BuildArtifact>
             {
                 Artifact("../outside", "Container"), Artifact("", "PipelineArtifact"),
-                Artifact("..", "FilePath"), new BuildArtifact { Name = null },
+                Artifact("..", "FilePath"), Artifact(null, "Container"), Artifact("bad/symbol", "SymbolRequest"),
                 Artifact("release-1.2", "Container"), Artifact(".build", "Container")
             };
             server.BeforeDownload = () =>
@@ -463,7 +634,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
             fixture.artifacts = new List<BuildArtifact>
             {
                 Artifact("../outside", "Container"), Artifact("", "PipelineArtifact"),
-                Artifact("..", "FilePath"), new BuildArtifact { Name = null }
+                Artifact("..", "FilePath"), Artifact(null, "Container"), Artifact("bad/symbol", "SymbolRequest")
             };
             if (mixed)
             {
@@ -512,6 +683,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
             context.Variables["system.servertype"] = "Hosted";
             context.Variables["system.teamProjectId"] = context.Inputs["project"];
             context.Variables["build.buildId"] = "1";
+            context.Variables["system.jobId"] = TestJobId;
+            context.Variables["system.planId"] = TestPlanId;
             if (flag != null) context.Variables[KnobVariable] = flag;
             return context;
         }
@@ -546,6 +719,21 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Plugin
         private List<string> Errors() => output.Where(line => line.StartsWith("##vso[task.logissue type=error;]", StringComparison.Ordinal)).ToList();
 
         private int FailureCommands() => output.Count(line => line == "##vso[task.complete result=Failed;]");
+
+        private List<string> ValidationTelemetry() => output.Where(line =>
+            line.StartsWith(TelemetryCommand, StringComparison.Ordinal)).ToList();
+
+        private static void AssertValidationEvent(string line, string task, string invalidCharacters,
+            string jobId = TestJobId, string planId = TestPlanId)
+        {
+            Assert.True(Command.TryParse(line, false, out Command command));
+            var properties = JObject.Parse(command.Data);
+            Assert.Equal(task, (string)properties["TaskName"]);
+            Assert.Equal(invalidCharacters, (string)properties["InvalidCharacters"]);
+            Assert.Equal(jobId, (string)properties["JobId"]);
+            Assert.Equal(planId, (string)properties["PlanId"]);
+            Assert.Equal(4, properties.Count);
+        }
 
         private sealed class ContainerServer : IAsyncDisposable
         {
