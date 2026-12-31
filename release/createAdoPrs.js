@@ -161,8 +161,7 @@ async function openPR(repo, project, sourceBranch, targetBranch, commitMessage, 
  * @returns current sprint version
  */
 async function getCurrentSprint() {
-    const response = await got.get('https://whatsprintis.it/?json', { responseType: 'json' });
-    const sprint = response.body.sprint;
+    const sprint = String(tl.getSprint().sprint);
     if (!/^\d\d\d$/.test(sprint)) {
         throw new Error(`Sprint must be a three-digit number; received: ${sprint}`);
     }
