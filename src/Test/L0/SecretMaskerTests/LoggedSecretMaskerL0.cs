@@ -162,6 +162,116 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests
             Assert.True(0.0 <= double.Parse(overallData["ElapsedMaskingTimeInMilliseconds"], CultureInfo.InvariantCulture));
             Assert.Equal(maxEventsExceeded.ToString(CultureInfo.InvariantCulture), overallData["CorrelationDataIsIncomplete"]);
         }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "SecretMasker")]
+        public void OssLoggedSecretMasker_MaskingThrows_RedactsWholeInputAndPublishesFailureOnce()
+        {
+            var healthyPattern = new RegexPattern(id: "TEST002/001",
+                                                  name: "HealthyPattern",
+                                                  label: "a test",
+                                                  DetectionMetadata.None,
+                                                  pattern: "HEALTHY[0-9]+");
+
+            using var ossMasker = new OssSecretMasker(new[] { new ThrowingPattern(), healthyPattern });
+            using var lsm = LoggedSecretMasker.Create(ossMasker);
+            lsm.AddRegex("hint[0-9]+", origin: "test");
+            lsm.AddValue("secretvalue", origin: "test");
+
+            int failures = OssSecretMaskerFailureTelemetry.MaxFailureProbes + 2;
+            for (int i = 0; i < failures; i++)
+            {
+                Assert.Equal(OssSecretMasker.FailedMaskingRedaction, lsm.MaskSecrets($"secretvalue BOOM{i} HEALTHY1 hint1"));
+            }
+
+            Assert.Equal("ok *** *** ***", lsm.MaskSecrets("ok secretvalue HEALTHY1 hint1"));
+
+            // Telemetry was never started: only the basic failure event is sent.
+            var telemetry = new List<(string Feature, Dictionary<string, string> Data)>();
+            lsm.StopAndPublishTelemetry(1, (feature, data) => telemetry.Add((feature, data)));
+
+            var (eventFeature, eventData) = Assert.Single(telemetry);
+            Assert.Equal("SecretMaskerFailure", eventFeature);
+            Assert.Equal(Microsoft.Security.Utilities.SecretMasker.Version.ToString(), eventData["Version"]);
+            Assert.Equal(failures.ToString(CultureInfo.InvariantCulture), eventData["MaskingFailures"]);
+            Assert.Equal(typeof(InvalidOperationException).FullName, eventData["ExceptionTypes"]);
+            Assert.False(eventData.ContainsKey("FailingPatterns"));
+            Assert.False(eventData.ContainsKey("StackFrames"));
+            Assert.False(eventData.ContainsKey("FailingInputLengths"));
+            Assert.False(eventData.ContainsKey("FailingPatternShapes"));
+            Assert.DoesNotContain("BOOM", string.Join(",", eventData.Values));
+            Assert.DoesNotContain("secretvalue", string.Join(",", eventData.Values));
+
+            lsm.StopAndPublishTelemetry(1, (_, _) => Assert.True(false, "Failures should only be published once."));
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "SecretMasker")]
+        public void OssLoggedSecretMasker_FailureDiagnosticsEnabled_PublishesFailingPatternsAndSafeDetails()
+        {
+            var healthyPattern = new RegexPattern(id: "TEST002/001",
+                                                  name: "HealthyPattern",
+                                                  label: "a test",
+                                                  DetectionMetadata.None,
+                                                  pattern: "HEALTHY[0-9]+");
+
+            using var ossMasker = new OssSecretMasker(new[] { new ThrowingPattern(), healthyPattern });
+            using var lsm = LoggedSecretMasker.Create(ossMasker);
+            lsm.AddRegex("url[0-9]+", origin: "HostContext_UrlSecretPattern");
+            lsm.AddRegex("hint[0-9]+", origin: "Worker_AddingMaskHint");
+            ossMasker.AddRegexPattern(new ThrowingPattern(), origin: "Worker_AddingMaskHint");
+            lsm.StartTelemetry(maxUniqueCorrelatingIds: 1, detectionTelemetry: false, failureDiagnostics: true);
+
+            string input = "secret-ish BOOM1";
+            Assert.Equal(OssSecretMasker.FailedMaskingRedaction, lsm.MaskSecrets(input));
+
+            // Detection telemetry was not requested, so only the failure event is sent.
+            var telemetry = new List<(string Feature, Dictionary<string, string> Data)>();
+            lsm.StopAndPublishTelemetry(1, (feature, data) => telemetry.Add((feature, data)));
+            var (eventFeature, eventData) = Assert.Single(telemetry);
+            Assert.Equal("SecretMaskerFailure", eventFeature);
+
+            // Built-in rules as 'Id.Name'; runtime regexes as '<origin>#<N>'.
+            Assert.Equal("TEST001/001.ThrowingPattern,Worker_AddingMaskHint#2", eventData["FailingPatterns"]);
+            Assert.Contains("ThrowingPattern.GetMatchIdAndName", eventData["StackFrames"]);
+            Assert.Equal(input.Length.ToString(CultureInfo.InvariantCulture), eventData["FailingInputLengths"]);
+
+            // Only runtime regexes get a shape; built-in rules are public.
+            Assert.StartsWith("Worker_AddingMaskHint#2[len=10 ", eventData["FailingPatternShapes"]);
+            Assert.DoesNotContain("TEST001/001", eventData["FailingPatternShapes"]);
+
+            foreach (string value in eventData.Values)
+            {
+                Assert.DoesNotContain("BOOM", value);
+                Assert.DoesNotContain("secret-ish", value);
+            }
+        }
+
+        [Theory]
+        [Trait("Level", "L0")]
+        [Trait("Category", "SecretMasker")]
+        [InlineData("abc", "none")]
+        [InlineData(@"(?<=x)abc(?!y)", "lookbehind+lookahead")]
+        [InlineData(@"(a)\1|(?<n>b)\k<n>", "backreference+alternation")]
+        [InlineData(@"(ab)+c", "quantifiedgroup")]
+        public void OssSecretMasker_DescribeRegexFeatures(string pattern, string expected)
+        {
+            Assert.Equal(expected, OssSecretMaskerFailureTelemetry.DescribeRegexFeatures(pattern));
+        }
+        private sealed class ThrowingPattern : RegexPattern
+        {
+            public ThrowingPattern()
+                : base(id: "TEST001/001", name: "ThrowingPattern", label: "a test", DetectionMetadata.None, pattern: "BOOM[0-9]+")
+            {
+            }
+
+            public override Tuple<string, string> GetMatchIdAndName(string match)
+            {
+                throw new InvalidOperationException($"Simulated masker failure on {match}");
+            }
+        }
     }
 
     public class LegacyLoggedSecretMaskerL0 : LoggedSecretMaskerL0

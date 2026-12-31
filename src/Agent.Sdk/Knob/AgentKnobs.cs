@@ -786,6 +786,14 @@ namespace Agent.Sdk.Knob
             new EnvironmentKnobSource("AZP_SEND_SECRET_MASKER_TELEMETRY"),
             new BuiltInDefaultKnobSource("false"));
 
+        public static readonly Knob SendSecretMaskerFailureDiagnostics = new Knob(
+            nameof(SendSecretMaskerFailureDiagnostics),
+            "If true, when the secret masker throws, the agent identifies the failing pattern(s) and adds them with stack frames, input lengths and failing regex shape to the SecretMaskerFailure telemetry event.",
+            new PipelineFeatureSource("SendSecretMaskerFailureDiagnostics"),
+            new RuntimeKnobSource("AZP_SEND_SECRET_MASKER_FAILURE_DIAGNOSTICS"),
+            new EnvironmentKnobSource("AZP_SEND_SECRET_MASKER_FAILURE_DIAGNOSTICS"),
+            new BuiltInDefaultKnobSource("false"));
+
         public static readonly Knob AddDockerInitOption = new Knob(
             nameof(AddDockerInitOption),
             "If true, the agent will create docker container with the --init option.",
@@ -980,6 +988,14 @@ namespace Agent.Sdk.Knob
             new PipelineFeatureSource("EnforceContainerDirectoryContentValidation"),
             new RuntimeKnobSource("AGENT_ENFORCE_CONTAINER_DIRECTORY_CONTENT_VALIDATION"),
             new EnvironmentKnobSource("AGENT_ENFORCE_CONTAINER_DIRECTORY_CONTENT_VALIDATION"),
+            new BuiltInDefaultKnobSource("false"));
+
+        public static readonly Knob EnforceContainerResultAttachmentValidation = new Knob(
+            nameof(EnforceContainerResultAttachmentValidation),
+            "If true, attachment paths listed inside result files published by results.publish from container steps are restricted to the agent work directory. Attachments outside it are skipped with a warning.",
+            new PipelineFeatureSource("EnforceContainerResultAttachmentValidation"),
+            new RuntimeKnobSource("AGENT_ENFORCE_CONTAINER_RESULT_ATTACHMENT_VALIDATION"),
+            new EnvironmentKnobSource("AGENT_ENFORCE_CONTAINER_RESULT_ATTACHMENT_VALIDATION"),
             new BuiltInDefaultKnobSource("false"));
 
         public static readonly Knob EnablePluginExternalOutputFiltering = new Knob(

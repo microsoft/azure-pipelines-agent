@@ -32,14 +32,23 @@ namespace Agent.Sdk.SecretMasking
         /// </summary>
         /// <remarks>
         /// This is a no-op if <see cref="LegacySecretMasker"/> is being used,
-        /// only <see cref="OssSecretMasker"/> supports telemetry. Also, the
-        /// agent will only call this if a feature flag that opts in to secret
-        /// masking telemetry is enabled..
+        /// only <see cref="OssSecretMasker"/> supports telemetry. The agent
+        /// only calls this when a secret masking telemetry feature flag is on.
         /// </remarks>
         /// <param name="maxUniqueCorrelatingIds">
         /// The maximum number of unique correlating IDs to collect.
         /// </param>
-        void StartTelemetry(int maxUniqueCorrelatingIds);
+        /// <param name="detectionTelemetry">
+        /// Collect scan and detection data for the 'SecretMasker' and
+        /// 'SecretMaskerCorrelation' events ('SendSecretMaskerTelemetry').
+        /// </param>
+        /// <param name="failureDiagnostics">
+        /// When masking throws, also identify the failing pattern(s) and
+        /// collect stack frames, input lengths and regex shape for the
+        /// 'SecretMaskerFailure' event ('SendSecretMaskerFailureDiagnostics').
+        /// Never the input or regex text.
+        /// </param>
+        void StartTelemetry(int maxUniqueCorrelatingIds, bool detectionTelemetry = true, bool failureDiagnostics = false);
 
         /// <summary>
         /// Stop collecting data for secret masking telemetry and publish the
@@ -48,9 +57,16 @@ namespace Agent.Sdk.SecretMasking
         /// <remarks>
         /// This is a no-op if <see cref="LegacySecretMasker"/> is being used,
         /// only <see cref="OssSecretMasker"/> supports telemetry.
+        ///
+        /// A 'SecretMaskerFailure' event is published whenever masking failed
+        /// since the last call, even if <see cref="StartTelemetry"/> was not
+        /// called. Other events are published only for data that
+        /// <see cref="StartTelemetry"/> asked to collect.
+        /// </remarks>
         /// <param name="maxCorrelatingIdsPerEvent">
         /// The maximum number of correlating IDs to report in a single
         /// telemetry event.
+        /// </param>
         /// <param name="publishAction">
         /// Callback to publish the telemetry data.
         /// </param>

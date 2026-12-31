@@ -77,7 +77,7 @@ namespace Agent.Sdk.SecretMasking
                 return;
             }
 
-            _secretMasker.AddRegex(pattern);
+            _secretMasker.AddRegex(pattern, origin);
         }
 
         // We don't allow to skip secrets longer than 5 characters.
@@ -142,9 +142,9 @@ namespace Agent.Sdk.SecretMasking
             GC.SuppressFinalize(this);
         }
 
-        public void StartTelemetry(int maxDetections)
+        public void StartTelemetry(int maxUniqueCorrelatingIds, bool detectionTelemetry = true, bool failureDiagnostics = false)
         {
-            (_secretMasker as OssSecretMasker)?.StartTelemetry(maxDetections);
+            (_secretMasker as OssSecretMasker)?.StartTelemetry(maxUniqueCorrelatingIds, detectionTelemetry, failureDiagnostics);
         }
 
         public void StopAndPublishTelemetry(int maxDetectionsPerEvent, PublishSecretMaskerTelemetryAction publishAction)

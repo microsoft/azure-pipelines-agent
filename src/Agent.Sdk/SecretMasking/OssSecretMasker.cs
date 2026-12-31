@@ -13,14 +13,28 @@ namespace Agent.Sdk.SecretMasking;
 
 public sealed class OssSecretMasker : IRawSecretMasker
 {
+    /// <summary>
+    /// Replaces the entire input when masking throws. Deliberately different
+    /// from the normal '***' redaction so a line lost to a masker failure can
+    /// be told apart from a masked secret. Must not start with '##' so it is
+    /// never mistaken for a logging command or log formatting prefix.
+    /// </summary>
+    public const string FailedMaskingRedaction = "**#**";
+
     private SecretMasker _secretMasker;
     private Telemetry _telemetry;
+
+    // Telemetry for masking failures only; see OssSecretMaskerFailureTelemetry.
+    private readonly OssSecretMaskerFailureTelemetry _failureTelemetry = new();
 
     public OssSecretMasker(IEnumerable<RegexPattern> patterns = null)
     {
         _secretMasker = new SecretMasker(patterns,
                                          generateCorrelatingIds: true,
                                          defaultRegexRedactionToken: "***");
+
+        // Failure telemetry: label built-in rules so a failing one can be named.
+        _failureTelemetry.AddBuiltInPatterns(patterns);
     }
 
     /// <summary>
@@ -33,6 +47,15 @@ public sealed class OssSecretMasker : IRawSecretMasker
     }
 
     public void AddRegex(string pattern)
+    {
+        AddRegex(pattern, origin: null);
+    }
+
+    /// <param name="origin">
+    /// Where the regex came from (e.g. 'Worker_AddingMaskHint'). Used only to
+    /// label the regex in failure telemetry.
+    /// </param>
+    public void AddRegex(string pattern, string origin)
     {
         // NOTE: This code path is used for regexes sent to the agent via
         // `AgentJobRequestMessage.MaskHints`. The regexes are effectively
@@ -47,7 +70,15 @@ public sealed class OssSecretMasker : IRawSecretMasker
             patternMetadata: DetectionMetadata.None,
             regexOptions: RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
 
+        AddRegexPattern(regexPattern, origin);
+    }
+
+    internal void AddRegexPattern(RegexPattern regexPattern, string origin)
+    {
         _secretMasker.AddRegex(regexPattern);
+
+        // Failure telemetry: label the regex so a failing one can be named.
+        _failureTelemetry.AddRuntimePattern(regexPattern, origin);
     }
 
     public void AddValue(string test)
@@ -75,18 +106,36 @@ public sealed class OssSecretMasker : IRawSecretMasker
             _telemetry?.ProcessInput(input);
             return _secretMasker.MaskSecrets(input, _telemetry?.ProcessDetection);
         }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // A bug in Microsoft.Security.Utilities or the .NET regex engine
+            // (root cause still unknown) must not fail the job. Masking did not
+            // complete, so no part of the input is known to be safe: fail
+            // closed by redacting all of it. OutOfMemoryException is not caught
+            // because the process cannot reliably continue after it.
+            _failureTelemetry.RecordFailure(ex, input);
+            return FailedMaskingRedaction;
+        }
         finally
         {
             _secretMasker.SyncObject.ExitReadLock();
         }
     }
 
-    public void StartTelemetry(int maxUniqueCorrelatingIds)
+    public void StartTelemetry(int maxUniqueCorrelatingIds, bool detectionTelemetry = true, bool failureDiagnostics = false)
     {
         _secretMasker.SyncObject.EnterWriteLock();
         try
         {
-            _telemetry ??= new Telemetry(maxUniqueCorrelatingIds);
+            if (detectionTelemetry)
+            {
+                _telemetry ??= new Telemetry(maxUniqueCorrelatingIds);
+            }
+
+            // Failure telemetry ('SendSecretMaskerFailureDiagnostics'): when
+            // masking throws, identify the failing pattern(s) and collect
+            // extra details. Off by default.
+            _failureTelemetry.DiagnosticsEnabled = failureDiagnostics;
         }
         finally
         {
@@ -103,11 +152,16 @@ public sealed class OssSecretMasker : IRawSecretMasker
         {
             telemetry = _telemetry;
             _telemetry = null;
+            _failureTelemetry.DiagnosticsEnabled = false;
         }
         finally
         {
             _secretMasker.SyncObject.ExitWriteLock();
         }
+
+        // Failure telemetry: sent whenever masking failed, regardless of
+        // StartTelemetry, because those lines were fully redacted.
+        _failureTelemetry.Publish(publishAction);
 
         telemetry?.Publish(publishAction, _secretMasker.ElapsedMaskingTime, maxCorrelatingIdsPerEvent);
     }

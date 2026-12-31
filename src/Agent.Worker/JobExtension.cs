@@ -78,9 +78,14 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
                     context.Start();
                     context.Section(StringUtil.Loc("StepStarting", StringUtil.Loc("InitializeJob")));
 
-                    if (AgentKnobs.SendSecretMaskerTelemetry.GetValue(context).AsBoolean())
+                    bool detectionTelemetry = AgentKnobs.SendSecretMaskerTelemetry.GetValue(context).AsBoolean();
+                    bool failureDiagnostics = AgentKnobs.SendSecretMaskerFailureDiagnostics.GetValue(context).AsBoolean();
+                    if (detectionTelemetry || failureDiagnostics)
                     {
-                        jobContext.GetHostContext().SecretMasker.StartTelemetry(_maxSecretMaskerTelemetryUniqueCorrelationIds);
+                        jobContext.GetHostContext().SecretMasker.StartTelemetry(
+                            _maxSecretMaskerTelemetryUniqueCorrelationIds,
+                            detectionTelemetry,
+                            failureDiagnostics);
                     }
 
                     PackageVersion agentVersion = new PackageVersion(BuildConstants.AgentPackage.Version);
@@ -616,7 +621,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
                     context.Start();
                     context.Section(StringUtil.Loc("StepStarting", StringUtil.Loc("FinalizeJob")));
 
-                    PublishSecretMaskerTelemetryIfOptedIn(jobContext);
+                    PublishSecretMaskerTelemetry(jobContext);
 
                     // Wait for agent log plugin process exits
                     var logPlugin = HostContext.GetService<IAgentLogPlugin>();
@@ -860,25 +865,24 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
         private const int _maxSecretMaskerTelemetryCorrelationEvents = 5;
         private const int _maxSecretMaskerTelemetryUniqueCorrelationIds = _maxCorrelatingIdsPerSecretMaskerTelemetryEvent * _maxSecretMaskerTelemetryCorrelationEvents;
 
-        private void PublishSecretMaskerTelemetryIfOptedIn(IExecutionContext jobContext)
+        private void PublishSecretMaskerTelemetry(IExecutionContext jobContext)
         {
             try
             {
-                if (AgentKnobs.SendSecretMaskerTelemetry.GetValue(jobContext).AsBoolean())
+                string jobId = jobContext?.Variables?.System_JobId?.ToString() ?? string.Empty;
+                string planId = jobContext?.Variables?.System_PlanId?.ToString() ?? string.Empty;
+                ILoggedSecretMasker masker = jobContext.GetHostContext().SecretMasker;
+                PublishSecretMaskerTelemetryAction publish = (feature, data) =>
                 {
-                    string jobId = jobContext?.Variables?.System_JobId?.ToString() ?? string.Empty;
-                    string planId = jobContext?.Variables?.System_PlanId?.ToString() ?? string.Empty;
-                    ILoggedSecretMasker masker = jobContext.GetHostContext().SecretMasker;
+                    data["JobId"] = jobId;
+                    data["PlanId"] = planId;
+                    PublishTelemetry(jobContext, data, feature);
+                };
 
-                    masker.StopAndPublishTelemetry(
-                        _maxCorrelatingIdsPerSecretMaskerTelemetryEvent,
-                        (feature, data) =>
-                        {
-                            data["JobId"] = jobId;
-                            data["PlanId"] = planId;
-                            PublishTelemetry(jobContext, data, feature);
-                        });
-                }
+                // Always called: it sends the 'SecretMaskerFailure' event if
+                // any line was fully redacted because masking threw, and the
+                // opt-in detection events only if StartTelemetry collected them.
+                masker.StopAndPublishTelemetry(_maxCorrelatingIdsPerSecretMaskerTelemetryEvent, publish);
             }
             catch (Exception ex)
             {
