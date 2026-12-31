@@ -29,7 +29,10 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Telemetry
         public void Initialize(VssConnection connection)
         {
             ArgUtil.NotNull(connection, nameof(connection));
-            _ciClient = connection.GetClient<CustomerIntelligenceHttpClient>();
+
+            // GetClient resolves the server's location data over the network. This service is a
+            // per-worker singleton, so reuse the first client instead of resolving one per event.
+            _ciClient ??= connection.GetClient<CustomerIntelligenceHttpClient>();
         }
 
         public Task PublishEventsAsync(CustomerIntelligenceEvent[] ciEvents)
