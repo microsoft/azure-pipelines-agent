@@ -452,6 +452,64 @@ echo hello");
         await Assert.ThrowsAsync<InvalidScriptArgsException>(async () => await handler.RunAsync());
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Worker.Handlers")]
+    [Trait("SkipOn", "linux")]
+    [Trait("SkipOn", "darwin")]
+    public async Task TelemetryFailure_DoesNotChangeStepResult(bool useV2, bool validateEnvVarSubstitution)
+    {
+        using var hostContext = CreateTestHostContext();
+        using var processInvoker = new ProcessInvokerWrapper();
+        hostContext.EnqueueInstance<IProcessInvoker>(processInvoker);
+
+        using var targetScript = new TestScript(
+            testTemp: hostContext.GetDirectory(WellKnownDirectory.Temp),
+            scriptName: "hello.cmd"
+        );
+        targetScript.WriteContent(@"
+@echo off
+echo hello");
+
+        IProcessHandler handler = useV2 ? new ProcessHandlerV2() : new ProcessHandler();
+        handler.Initialize(hostContext);
+        handler.Data = new ProcessHandlerData()
+        {
+            Target = targetScript.ScriptPath,
+            ArgumentFormat = "%var:~0%",
+            DisableInlineExecution = true.ToString()
+        };
+        handler.Inputs = new();
+        handler.TaskDirectory = "";
+        handler.Environment = new() { ["var"] = "1 & echo 23" };
+        handler.RuntimeVariables = new(hostContext, new Dictionary<string, VariableValue>(), out _);
+
+        var executionContext = CreateMockExecutionContext(hostContext);
+        executionContext.Setup(x => x.GetVariableValueOrDefault("AZP_75787_ENABLE_NEW_LOGIC")).Returns("true");
+        executionContext.Setup(x => x.GetVariableValueOrDefault("AZP_75787_ENABLE_NEW_PH_LOGIC")).Returns("true");
+        executionContext.Setup(x => x.GetVariableValueOrDefault("AZP_75787_ENABLE_COLLECT")).Returns("true");
+        executionContext.Setup(x => x.GetVariableValueOrDefault("DistributedTask.Agent.ValidateCmdEnvVarSubstitution")).Returns(validateEnvVarSubstitution.ToString());
+        executionContext.Setup(x => x.WriteDebug).Returns(true);
+        // The mock has no host context, so sending the new check's telemetry fails.
+        handler.ExecutionContext = executionContext.Object;
+
+        if (validateEnvVarSubstitution)
+        {
+            await Assert.ThrowsAsync<InvalidScriptArgsException>(async () => await handler.RunAsync());
+        }
+        else
+        {
+            await handler.RunAsync();
+            executionContext.Verify(x => x.Write(It.IsAny<string>(), "hello", It.IsAny<bool>()), Times.Once);
+        }
+
+        executionContext.Verify(x => x.Write(WellKnownTags.Debug, It.Is<string>(m => m.StartsWith("Unable to publish env var substitution telemetry", StringComparison.Ordinal)), It.IsAny<bool>()), Times.Once);
+    }
+
     private Mock<IExecutionContext> CreateMockExecutionContext(IHostContext host)
     {
         var mockContext = new Mock<IExecutionContext>();

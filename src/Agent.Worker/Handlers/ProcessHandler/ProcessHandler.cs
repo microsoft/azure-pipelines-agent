@@ -170,7 +170,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.Handlers
                 bool shouldThrow = false;
                 try
                 {
-                    var (isValid, telemetry) = ProcessHandlerHelper.ValidateInputArguments(arguments, Environment, ExecutionContext);
+                    var (isValid, telemetry) = ProcessHandlerHelper.ValidateInputArguments(arguments, Environment, ExecutionContext, workingDirectory);
 
                     // If args are not valid - we'll throw exception.
                     shouldThrow = !isValid;

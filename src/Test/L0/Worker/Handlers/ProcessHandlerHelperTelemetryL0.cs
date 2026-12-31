@@ -60,5 +60,17 @@ namespace Test.L0.Worker.Handlers
 
             Assert.Equal(3, resultTelemetry.VariablesStartsFromES);
         }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker.Handlers")]
+        public void CountsEnvVarSubstitutionsExpanded()
+        {
+            var env = new Dictionary<string, string> { { "var", "test" } };
+
+            var (_, resultTelemetry) = ProcessHandlerHelper.ExpandCmdEnv("%var:~0% %var:t=x% %var%", env, expandEnvVarSubstitution: true);
+
+            Assert.Equal(2, resultTelemetry.EnvVarSubstitutionsExpanded);
+        }
     }
 }
