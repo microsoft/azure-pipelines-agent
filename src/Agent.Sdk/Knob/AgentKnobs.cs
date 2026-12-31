@@ -780,6 +780,14 @@ namespace Agent.Sdk.Knob
             new EnvironmentKnobSource("AZP_SEND_SECRET_MASKER_TELEMETRY"),
             new BuiltInDefaultKnobSource("false"));
 
+        public static readonly Knob SendSecretMaskerFailureDiagnostics = new Knob(
+            nameof(SendSecretMaskerFailureDiagnostics),
+            "If true, when the secret masker throws, the agent identifies the failing pattern(s) and adds them with stack frames, input lengths and failing regex shape to the SecretMaskerFailure telemetry event.",
+            new PipelineFeatureSource("SendSecretMaskerFailureDiagnostics"),
+            new RuntimeKnobSource("AZP_SEND_SECRET_MASKER_FAILURE_DIAGNOSTICS"),
+            new EnvironmentKnobSource("AZP_SEND_SECRET_MASKER_FAILURE_DIAGNOSTICS"),
+            new BuiltInDefaultKnobSource("false"));
+
         public static readonly Knob AddDockerInitOption = new Knob(
             nameof(AddDockerInitOption),
             "If true, the agent will create docker container with the --init option.",
