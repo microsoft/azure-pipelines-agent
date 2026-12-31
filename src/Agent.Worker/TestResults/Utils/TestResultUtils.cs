@@ -3,6 +3,7 @@
 
 using Agent.Sdk.Knob;
 using System;
+using System.IO;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
 using Microsoft.TeamFoundation.TestClient.PublishTestResults;
@@ -12,6 +13,31 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.TestResults.Utils
 {
     internal static class TestResultUtils
     {
+        /// <summary>
+        /// Checks an attachment path read from a result file against the container work directory.
+        /// Returns false (after a warning) when it is outside the work directory. A null validator means
+        /// validation does not apply. The declared path stays in use, so attachment name and type are unchanged.
+        /// </summary>
+        public static bool IsAttachmentPathAllowed(Func<string, string> validator, string path, Action<string> warn)
+        {
+            if (validator == null || string.IsNullOrEmpty(path))
+            {
+                return true;
+            }
+
+            try
+            {
+                // File APIs normalize ".." textually before opening, so validate the path as it will be opened.
+                validator(Path.GetFullPath(path));
+                return true;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException || ex is NotSupportedException || ex is IOException)
+            {
+                warn?.Invoke(ex.Message);
+                return false;
+            }
+        }
+
         public static void StoreTestRunSummaryInEnvVar(IExecutionContext executionContext, TestRunSummary testRunSummary, string testRunner, string name, string description = "")
         {
             if (AgentKnobs.DisableTestsMetadata.GetValue(executionContext).AsBoolean())

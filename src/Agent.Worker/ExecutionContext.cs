@@ -95,6 +95,11 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
         /// Consumers that walk a directory use it on link entries only.
         /// </summary>
         Func<string, string> CreateContainmentValidator();
+        /// <summary>
+        /// Same containment check as <see cref="CreateContainmentValidator"/>, for attachment paths read from result files
+        /// published by results.publish. Null when the current step is not a container step or EnforceContainerResultAttachmentValidation is off.
+        /// </summary>
+        Func<string, string> CreateResultAttachmentValidator();
         ExecutionTargetInfo StepTarget();
         void SetStepTarget(Pipelines.StepTarget target);
         string TranslatePathForStepTarget(string val);
@@ -1039,6 +1044,24 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker
                 return null;
             }
 
+            return BuildContainmentValidator();
+        }
+
+        public Func<string, string> CreateResultAttachmentValidator()
+        {
+            bool isContainerStep = StepTarget() is ContainerInfo;
+            bool resultAttachmentValidation = AgentKnobs.EnforceContainerResultAttachmentValidation.GetValue(this).AsBoolean();
+
+            if (!isContainerStep || !resultAttachmentValidation)
+            {
+                return null;
+            }
+
+            return BuildContainmentValidator();
+        }
+
+        private Func<string, string> BuildContainmentValidator()
+        {
             string workDir = GetHostContext().GetDirectory(WellKnownDirectory.Work);
             string fullWork = ResolveAllLinks(workDir, verbose: false);
 

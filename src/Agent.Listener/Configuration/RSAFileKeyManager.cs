@@ -4,7 +4,8 @@
 using System;
 using System.IO;
 using System.Security.Cryptography;
-using System.Threading;
+using System.Text;
+using Agent.Sdk;
 using Microsoft.VisualStudio.Services.Agent.Util;
 
 namespace Microsoft.VisualStudio.Services.Agent.Listener.Configuration
@@ -12,7 +13,6 @@ namespace Microsoft.VisualStudio.Services.Agent.Listener.Configuration
     public class RSAFileKeyManager : AgentService, IRSAKeyManager
     {
         private string _keyFile;
-        private IHostContext _context;
 
         public RSA CreateKey(bool enableAgentKeyStoreInNamedContainer, bool useCng)
         {
@@ -24,31 +24,8 @@ namespace Microsoft.VisualStudio.Services.Agent.Listener.Configuration
                 rsa = new RSACryptoServiceProvider(2048);
 
                 // Now write the parameters to disk
-                IOUtil.SaveObject(new RSAParametersSerializable("", false, rsa.ExportParameters(true)), _keyFile);
+                SaveKeyFile(new RSAParametersSerializable("", false, rsa.ExportParameters(true)));
                 Trace.Info(StringUtil.Format("Successfully saved RSA key parameters to file {0}", _keyFile));
-
-                // Try to lock down the credentials_key file to the owner/group
-                var chmodPath = WhichUtil.Which("chmod", trace: Trace);
-                if (!String.IsNullOrEmpty(chmodPath))
-                {
-                    var arguments = $"600 {new FileInfo(_keyFile).FullName}";
-                    using (var invoker = _context.CreateService<IProcessInvoker>())
-                    {
-                        var exitCode = invoker.ExecuteAsync(HostContext.GetDirectory(WellKnownDirectory.Root), chmodPath, arguments, null, default(CancellationToken)).GetAwaiter().GetResult();
-                        if (exitCode == 0)
-                        {
-                            Trace.Info(StringUtil.Format("Successfully set permissions for RSA key parameters file {0}", _keyFile));
-                        }
-                        else
-                        {
-                            Trace.Warning(StringUtil.Format("Unable to succesfully set permissions for RSA key parameters file {0}. Received exit code {1} from {2}", _keyFile, exitCode, chmodPath));
-                        }
-                    }
-                }
-                else
-                {
-                    Trace.Warning(StringUtil.Format("Unable to locate chmod to set permissions for RSA key parameters file {0}.", _keyFile));
-                }
             }
             else
             {
@@ -89,8 +66,39 @@ namespace Microsoft.VisualStudio.Services.Agent.Listener.Configuration
         {
             base.Initialize(context);
 
-            _context = context;
             _keyFile = context.GetConfigFile(WellKnownConfigFile.RSACredentials);
+        }
+
+        // The file is created with owner-only permissions from the start, rather than changed afterwards.
+        private void SaveKeyFile(RSAParametersSerializable parameters)
+        {
+            const UnixFileMode ownerReadWrite = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+            if (!PlatformUtil.RunningOnWindows)
+            {
+                options.UnixCreateMode = ownerReadWrite;
+            }
+
+            using (var stream = new FileStream(_keyFile, options))
+            {
+                if (!PlatformUtil.RunningOnWindows)
+                {
+                    // The create mode is reduced by the umask, so set the exact mode on the open file.
+                    try
+                    {
+                        File.SetUnixFileMode(stream.SafeFileHandle, ownerReadWrite);
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        Trace.Warning(StringUtil.Format("Unable to set permissions for RSA key parameters file {0}: {1}", _keyFile, ex.Message));
+                    }
+                }
+
+                using (var writer = new StreamWriter(stream, Encoding.UTF8))
+                {
+                    writer.Write(StringUtil.ConvertToJson(parameters));
+                }
+            }
         }
     }
 }

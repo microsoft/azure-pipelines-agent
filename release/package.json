@@ -1,7 +1,7 @@
 {
   "private": true,
   "scripts": {
-    "test": "node --test createReleaseBranch.test.js"
+    "test": "node --test createReleaseBranch.test.js createAdoPrs.test.js"
   },
   "devDependencies": {
     "@octokit/rest": "^16.43.2",

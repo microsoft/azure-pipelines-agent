@@ -77,6 +77,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.LegacyTestResults
         private ITestResultsServer _testResultsServer;
         private IResultReader _resultReader;
         private PublisherInputValidator _publisherInputValidator;
+        private Func<string, string> _pathValidator;
         private const int MaxRetries = 3;
         #endregion
 
@@ -92,6 +93,7 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.LegacyTestResults
             _testResultsServer = HostContext.GetService<ITestResultsServer>();
             _testResultsServer.InitializeServer(connection, executionContext);
             _publisherInputValidator = new PublisherInputValidator(_executionContext);
+            _pathValidator = executionContext.CreateResultAttachmentValidator();
             Trace.Leaving();
         }
 
@@ -634,7 +636,13 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.LegacyTestResults
             {
                 foreach (string attachment in attachments)
                 {
-                    attachedFiles.Add(attachment);
+                    // Every attachment upload path (run, result, sub-result, archive) goes through here.
+                    // Attachment paths come from the result files, so they must stay inside the container work directory.
+                    // The validator is only an allow/deny gate; the declared path is kept so name and type are unchanged.
+                    if (TestResultUtils.IsAttachmentPathAllowed(_pathValidator, attachment, _executionContext.Warning))
+                    {
+                        attachedFiles.Add(attachment);
+                    }
                 }
             }
             return attachedFiles;
