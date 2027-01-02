@@ -184,6 +184,53 @@ namespace Microsoft.VisualStudio.Services.Agent.Tests.Worker.Results
             Assert.Equal(expectedStackTrace, _testRunData.Results[0].StackTrace);
         }
 
+        [Theory]
+        [InlineData("failed", "Failed")]
+        [InlineData("passed", "Passed")]
+        [InlineData("notrun", "NotExecuted")]
+        [Trait("Level", "L0")]
+        [Trait("Category", "PublishResults")]
+        public void VerifyFullCTestOutputIsAttached(string status, string outcome)
+        {
+            SetupMocks();
+            string output = new string('x', 5000) + "\nAssertion failed: a < b & c > d";
+            string escapedOutput = System.Security.SecurityElement.Escape(output);
+            _cResultsToBeRead = "<Site><Testing>"
+                + $"<Test Status=\"{status}\"><Name>example</Name><FullName>./example</FullName>"
+                + $"<Results><Measurement><Value>{escapedOutput}</Value></Measurement></Results>"
+                + "</Test></Testing></Site>";
+
+            ReadResults();
+
+            Assert.Single(_testRunData.Results);
+            var result = _testRunData.Results[0];
+            Assert.Equal(outcome, result.Outcome);
+            Assert.Equal(output, result.AttachmentData?.ConsoleLog);
+            Assert.Equal(status == "failed" ? output : null, result.StackTrace);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("<Measurement><Value /></Measurement>")]
+        [Trait("Level", "L0")]
+        [Trait("Category", "PublishResults")]
+        public void VerifyFailedCTestWithoutOutputDoesNotHaveConsoleLog(string measurement)
+        {
+            SetupMocks();
+            _cResultsToBeRead = "<Site><Testing>"
+                + "<Test Status=\"failed\"><Name>example</Name><FullName>./example</FullName>"
+                + $"<Results>{measurement}</Results>"
+                + "</Test></Testing></Site>";
+
+            ReadResults();
+
+            Assert.Single(_testRunData.Results);
+            var result = _testRunData.Results[0];
+            Assert.Equal("Failed", result.Outcome);
+            Assert.Null(result.AttachmentData?.ConsoleLog);
+            Assert.Null(result.StackTrace);
+        }
+
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "PublishResults")]

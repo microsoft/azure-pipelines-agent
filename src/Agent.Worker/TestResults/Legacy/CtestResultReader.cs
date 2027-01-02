@@ -151,25 +151,14 @@ namespace Microsoft.VisualStudio.Services.Agent.Worker.LegacyTestResults
                 // find test case outcome
                 resultCreateModel.Outcome = GetTestCaseOutcome(testCaseNode).ToString();
 
-                // If test outcome is failed, fill stacktrace and error message
-                if (resultCreateModel.Outcome.ToString().Equals(TestOutcome.Failed.ToString()))
+                string output = testCaseNode.SelectSingleNode("./Results/Measurement/Value")?.InnerText;
+                resultCreateModel.AttachmentData = new AttachmentData();
+                if (!string.IsNullOrEmpty(output))
                 {
-                    XmlNode failure;
-                    // Stacktrace
-                    if ((failure = testCaseNode.SelectSingleNode("./Results/Measurement/Value")) != null)
+                    resultCreateModel.AttachmentData.ConsoleLog = output;
+                    if (resultCreateModel.Outcome == TestOutcome.Failed.ToString())
                     {
-                        if (!string.IsNullOrEmpty(failure.InnerText))
-                            resultCreateModel.StackTrace = failure.InnerText;
-                    }
-                }
-                else
-                {
-                    // fill console logs
-                    resultCreateModel.AttachmentData = new AttachmentData();
-                    XmlNode stdOutputLog = testCaseNode.SelectSingleNode("./Results/Measurement/Value");
-                    if (!string.IsNullOrEmpty(stdOutputLog?.InnerText))
-                    {
-                        resultCreateModel.AttachmentData.ConsoleLog = stdOutputLog.InnerText;
+                        resultCreateModel.StackTrace = output;
                     }
                 }
 
